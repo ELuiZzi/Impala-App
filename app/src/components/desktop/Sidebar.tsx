@@ -17,16 +17,21 @@ type BottomTabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tab
  * Barra lateral del PC (sustituye a las pestañas de abajo): Biblioteca, Descubrir y Buscar, los apartados de la
  * biblioteca, las playlists y Ajustes. Lo activo se resalta según la ruta.
  */
-export function Sidebar({ state, navigation }: BottomTabBarProps) {
+export function Sidebar({ state, navigateToTab }: BottomTabBarProps) {
   const pathname = usePathname();
   const source = useSource();
   const playlists = usePlaylists();
   const tab = state.routes[state.index]?.name;
 
+  // expo-router 58: la barra recibe navigateToTab (con la clave de la pestaña) en vez de navigation.
+  const switchTo = (name: string) => {
+    const key = state.routes.find((r) => r.name === name)?.key;
+    if (key) navigateToTab(key);
+  };
   const goTab = (name: string) => {
     // Volver a tocar la pestaña activa la deja en su pantalla principal.
     if (tab === name) router.dismissTo(name === 'buscar' ? '/buscar' : '/biblioteca');
-    else navigation.navigate(name);
+    else switchTo(name);
   };
 
   return (
@@ -37,7 +42,7 @@ export function Sidebar({ state, navigation }: BottomTabBarProps) {
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: 16 }}>
         <Item icon="albums" label="Biblioteca" active={pathname === '/biblioteca'} onPress={() => goTab('biblioteca')} />
-        <Item icon="sparkles" label="Descubrir" active={pathname === '/descubrir'} onPress={() => (tab === 'descubrir' ? undefined : navigation.navigate('descubrir'))} />
+        <Item icon="sparkles" label="Descubrir" active={pathname === '/descubrir'} onPress={() => (tab === 'descubrir' ? undefined : switchTo('descubrir'))} />
         <Item icon="search" label="Buscar" active={pathname.startsWith('/buscar')} onPress={() => goTab('buscar')} />
 
         <Section title="Tu música" />

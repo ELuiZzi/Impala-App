@@ -155,7 +155,7 @@ function ImportarTelefono() {
       keyExtractor={(it) => it.uri}
       ListHeaderComponent={header}
       ListEmptyComponent={
-        folder && source.capabilities.upload ? <EmptyState icon="musical-notes-outline" title="No hay audio en la carpeta" subtitle="Mueve aquí archivos FLAC, MP3, Opus…" /> : null
+        folder && source.capabilities.upload ? <EmptyState icon="musical-notes-outline" title="No hay audio en la carpeta" subtitle="Mueve aquí archivos FLAC, MP3, Opus…" /> : undefined
       }
       refreshing={false}
       onRefresh={source.capabilities.upload ? refreshFiles : undefined}

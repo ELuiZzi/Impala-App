@@ -1,12 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { Image } from 'expo-image';
 import { useEffect } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import ImpalaPlayer from '../../../modules/impala-player';
-
-/** Mancha blanca con degradado radial hasta transparente; se tiñe del color de cada capa. */
-const BLOB = require('../../../assets/blob.png');
+import { BlobFill } from './BlobFill';
 
 /** Colores de reserva (sin carátula o mientras se analizan): el tono de Impala sobre negro. */
 const FALLBACK = ['#3a0d14', '#1c1c1e', '#5b1220', '#121212'];
@@ -19,7 +16,7 @@ const MOTION = 1.05;
  * carátula que giran y se desplazan muy despacio, mezclándose entre sí. Al cambiar de canción, el
  * fondo nuevo aparece fundiéndose sobre el anterior.
  */
-export function AnimatedBackdrop({ artworkUrl, playing }: { artworkUrl?: string; playing: boolean }) {
+export function AnimatedBackdrop({ artworkUrl, playing, active = true }: { artworkUrl?: string; playing: boolean; active?: boolean }) {
   const colors = useQuery({
     queryKey: ['artworkColors', artworkUrl],
     queryFn: () => ImpalaPlayer.getArtworkColors(artworkUrl!),
@@ -32,9 +29,14 @@ export function AnimatedBackdrop({ artworkUrl, playing }: { artworkUrl?: string;
 
   // Un reloj común: en pausa se mueve más despacio, como "respirando".
   const clock = useSharedValue(0);
+  // `active` false (p. ej. la pestaña de Descubrir cuando se está en otra): quieto, sin gastar en animarlo.
   useEffect(() => {
+    if (!active) {
+      cancelAnimation(clock);
+      return;
+    }
     clock.value = withRepeat(withTiming(clock.value + 1, { duration: (playing ? 60_000 : 160_000) / MOTION, easing: Easing.linear }), -1, false);
-  }, [playing, clock]);
+  }, [playing, active, clock]);
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -80,7 +82,7 @@ function Blob({ clock, color, origin, spin, orbit, drift }: {
   return (
     // Elipse (más ancha que alta) para que el giro se note.
     <Animated.View style={[{ position: 'absolute', left: 0, top: 0, width: size * 1.3, height: size * 0.85, opacity: 0.95 }, style]}>
-      <Image source={BLOB} tintColor={color} contentFit="fill" style={{ flex: 1 }} />
+      <BlobFill color={color} />
     </Animated.View>
   );
 }

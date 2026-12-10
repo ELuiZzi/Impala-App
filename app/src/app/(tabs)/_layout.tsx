@@ -64,19 +64,19 @@ export default function TabsLayout() {
       >
         <Tabs.Screen
           name="biblioteca"
-          options={{ title: 'Biblioteca', tabBarIcon: ({ color, size }) => <Ionicons name="albums" size={size} color={color} /> }}
+          options={{ title: 'Biblioteca', tabBarIcon: ({ color, size }) => <Ionicons name="albums" size={size} color={color as string} /> }}
         />
         <Tabs.Screen
           name="descubrir"
           options={{
             title: 'Descubrir',
-            tabBarIcon: ({ color, size }) => <Ionicons name="sparkles" size={size} color={color} />,
+            tabBarIcon: ({ color, size }) => <Ionicons name="sparkles" size={size} color={color as string} />,
             ...(desktop ? {} : { tabBarStyle: { backgroundColor: 'black', borderTopColor: 'transparent', height: TAB_BAR_CONTENT_HEIGHT + bottom, paddingBottom: bottom }, tabBarInactiveTintColor: '#8e8e93' }),
           }}
         />
         <Tabs.Screen
           name="buscar"
-          options={{ title: 'Buscar', tabBarIcon: ({ color, size }) => <Ionicons name="search" size={size} color={color} /> }}
+          options={{ title: 'Buscar', tabBarIcon: ({ color, size }) => <Ionicons name="search" size={size} color={color as string} /> }}
         />
       </Tabs>
       {!desktop && !previewing && !discovering && <MiniPlayer bottom={TAB_BAR_CONTENT_HEIGHT + bottom + 6} />}

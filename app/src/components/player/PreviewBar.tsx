@@ -53,15 +53,23 @@ export function PreviewBar({ bottom }: { bottom: number }) {
       className="rounded-2xl bg-card overflow-hidden border border-separator"
     >
       <View className="flex-row items-center pl-2 pr-1 pt-2">
-        <View className="w-12 h-12 rounded-lg bg-separator overflow-hidden">
-          {meta.thumbnail && <StyledImage source={{ uri: meta.thumbnail }} contentFit="cover" cachePolicy="disk" className="w-12 h-12" />}
-        </View>
-        <View className="flex-1 ml-3">
-          <Marquee className="text-foreground text-base font-medium">{meta.title}</Marquee>
-          <Text className="text-muted text-sm" numberOfLines={1}>
-            {['Vista previa', meta.subtitle].filter(Boolean).join(' · ')}
-          </Text>
-        </View>
+        {/* Tocar la canción la abre en el reproductor grande (sigue donde iba la vista previa). */}
+        <Pressable
+          onPress={meta.onExpand}
+          disabled={!meta.onExpand}
+          className="flex-1 flex-row items-center active:opacity-70"
+          accessibilityLabel={meta.onExpand ? 'Abrir en el reproductor' : undefined}
+        >
+          <View className="w-12 h-12 rounded-lg bg-separator overflow-hidden">
+            {meta.thumbnail && <StyledImage source={{ uri: meta.thumbnail }} contentFit="cover" cachePolicy="disk" className="w-12 h-12" />}
+          </View>
+          <View className="flex-1 ml-3">
+            <Marquee className="text-foreground text-base font-medium">{meta.title}</Marquee>
+            <Text className="text-muted text-sm" numberOfLines={1}>
+              {['Vista previa', meta.subtitle].filter(Boolean).join(' · ')}
+            </Text>
+          </View>
+        </Pressable>
         {meta.onDownload && (
           <Pressable onPress={download} disabled={sent} hitSlop={6} className="w-10 h-11 items-center justify-center active:opacity-50" accessibilityLabel="Descargar">
             <Ionicons name={sent ? 'checkmark-circle' : 'arrow-down-circle-outline'} size={26} color={sent ? '#34c759' : accent} />

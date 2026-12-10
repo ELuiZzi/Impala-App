@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { Modal, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useThemeColor } from './theme';
 
@@ -16,7 +16,7 @@ export function OverflowMenu({ items }: { items: MenuItem[] }) {
   const accent = useThemeColor('accent');
   const foreground = useThemeColor('foreground');
   const { width } = useWindowDimensions();
-  const button = useRef<View>(null);
+  const button = useRef<ComponentRef<typeof View>>(null);
   const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
 
   function open() {

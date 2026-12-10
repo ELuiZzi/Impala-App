@@ -16,7 +16,8 @@ import {
 } from '@/api/youtube';
 import { useMaybeServerSession, useSource } from '@/sources';
 import { openYoutubeActions } from '@/components/sheets/songActions';
-import { stopPreview, togglePreview, usePreview } from '@/player/preview';
+import { getPreview, stopPreview, togglePreview, usePreview } from '@/player/preview';
+import { playYoutubeSong } from '@/player/youtubeSong';
 import { usePlayer } from '@/player/store';
 import { contextMenu } from './desktop/contextMenu';
 import { EmptyState, ErrorState, Loading } from './states';
@@ -204,6 +205,8 @@ export function ResultRow({ result, job, onDownload, onCancel }: { result: Youtu
       subtitle: result.artist ?? result.channel ?? undefined,
       thumbnail: result.thumbnail,
       onDownload: job?.status === 'done' ? undefined : download,
+      // Al reproductor grande, siguiendo donde iba la vista previa.
+      onExpand: () => void playYoutubeSong(source, result, getPreview().id === result.id ? getPreview().positionMs : 0),
     });
   const more = () => openYoutubeActions(source, result);
 

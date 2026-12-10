@@ -11,9 +11,10 @@ export function useCloseWhenEmpty(empty: boolean) {
   const { key } = useRoute();
   useEffect(() => {
     if (!empty) return;
-    navigation.dispatch((state) => {
-      const routes = state.routes.filter((r) => r.key !== key);
-      return { type: 'RESET', payload: { ...state, routes, index: Math.max(0, routes.length - 1) } };
-    });
+    // expo-router 58: dispatch ya no acepta una función; se lee el estado y se reinicia sin esta pantalla.
+    const state = navigation.getState();
+    if (!state) return;
+    const routes = state.routes.filter((r) => r.key !== key);
+    navigation.reset({ ...state, routes, index: Math.max(0, routes.length - 1) } as Parameters<typeof navigation.reset>[0]);
   }, [empty, key, navigation]);
 }

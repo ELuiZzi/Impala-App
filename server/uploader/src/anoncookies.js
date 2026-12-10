@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 
 const HOME = 'https://www.youtube.com/';
-const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
+const USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36';
 /** Una identidad anónima se renueva al menos cada tanto, aunque no haya fallado. */
 const MAX_AGE_MS = 6 * 60 * 60_000;
 /** No se pide otra identidad más de una vez por este intervalo (rotar en bucle también cuenta como abuso). */

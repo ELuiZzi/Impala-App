@@ -4,6 +4,7 @@ import { useAlbum } from '@/api/queries';
 import { useSource } from '@/sources';
 import { CollectionHeader } from '@/components/CollectionHeader';
 import { DownloadButton } from '@/components/DownloadButton';
+import { MissingAlbumTracks } from '@/components/MissingAlbumTracks';
 import { PlayButtons } from '@/components/PlayButtons';
 import { SongRow } from '@/components/rows';
 import { openSongActions } from '@/components/sheets/songActions';
@@ -42,7 +43,13 @@ export default function AlbumScreen() {
           <PlayButtons songs={songs} />
         </View>
       }
-      ListFooterComponent={<Text className="text-muted text-sm px-5 pt-4 pb-10">{footer}</Text>}
+      ListFooterComponent={
+        <View className="pb-10">
+          <Text className="text-muted text-sm px-5 pt-4">{footer}</Text>
+          {/* Las canciones del álbum que aún no tienes (si vino de YouTube Music). */}
+          <MissingAlbumTracks artist={a.artist} album={albumName(a.name)} songs={songs} />
+        </View>
+      }
       renderItem={({ item, index }) => (
         <SongRow song={item} showArtwork={false} onPress={() => playSongs(songs, index)} onMore={() => openSongActions(source, item)} />
       )}

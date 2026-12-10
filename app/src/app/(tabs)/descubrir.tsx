@@ -39,6 +39,8 @@ export default function DiscoverScreen() {
   const source = useSource();
   const insets = useSafeAreaInsets();
   const [height, setHeight] = useState(600);
+  // Las pestañas siguen montadas al cambiar de una a otra: el fondo se queda quieto mientras no se ve.
+  const [focused, setFocused] = useState(true);
   const [artSize, setArtSize] = useState(300);
   // Carátulas que no cargaron: se usa la miniatura del video (siempre existe).
   const [broken, setBroken] = useState<Record<string, true>>({});
@@ -53,14 +55,17 @@ export default function DiscoverScreen() {
   useFocusEffect(
     useCallback(() => {
       void openDiscover(source);
+      setFocused(true);
       const stopDesktop = Platform.OS === 'web' ? desktopInput() : undefined;
       return () => {
         stopDesktop?.();
+        setFocused(false);
         leaveDiscover();
       };
     }, [source]),
   );
   const genre = useDiscover((s) => s.filters.genre);
+
 
   const feed = useFeedGestures({
     enabled: !!track,
@@ -79,7 +84,7 @@ export default function DiscoverScreen() {
   return (
     <View className="flex-1 bg-black overflow-hidden">
       <StatusBar style="light" />
-      <AnimatedBackdrop artworkUrl={track?.thumbnail ?? undefined} playing={playing} />
+      <AnimatedBackdrop artworkUrl={track?.thumbnail ?? undefined} playing={playing} active={focused} />
       <View style={{ paddingTop: insets.top + 8 }} className="px-5 flex-row items-center">
         <Text className="text-white text-2xl font-bold flex-1">Descubrir</Text>
         {genre ? (

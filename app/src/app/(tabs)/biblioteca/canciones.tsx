@@ -63,7 +63,7 @@ export default function CancionesScreen() {
           <EmptyState icon="musical-note" title="Sin canciones" />
         )
       }
-      ListFooterComponent={songs.isFetchingNextPage ? <Loading /> : null}
+      ListFooterComponent={songs.isFetchingNextPage ? <Loading /> : undefined}
       refreshing={songs.isRefetching && !songs.isFetchingNextPage}
       onRefresh={songs.refetch}
       contentContainerStyle={{ paddingBottom: 32 }}

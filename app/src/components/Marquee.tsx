@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Text, View, type LayoutChangeEvent, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -59,7 +59,7 @@ export function Marquee({
   rowHeight = 64,
   always = false,
 }: Props) {
-  const ref = useRef<View>(null);
+  const ref = useRef<ComponentRef<typeof View>>(null);
   const reduceMotion = useReducedMotion();
   const label = typeof children === 'string' || typeof children === 'number' ? String(children) : undefined;
   // Medida del ancho natural del texto: se guarda junto al texto medido para volver a medir cuando cambia.

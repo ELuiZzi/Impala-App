@@ -58,7 +58,7 @@ function scheduleWrite() {
   timer = setTimeout(() => {
     timer = null;
     try {
-      FILE.write(JSON.stringify(saved));
+      FILE.writeSync(JSON.stringify(saved));
     } catch (e) {
       console.warn('No se pudo guardar Descubrir', e);
     }

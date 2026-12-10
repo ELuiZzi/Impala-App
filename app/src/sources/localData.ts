@@ -66,7 +66,7 @@ export function updateLocalData(change: (current: LocalData) => Partial<LocalDat
   data = { ...current, ...change(current) };
   listeners.forEach((l) => l());
   try {
-    FILE.write(JSON.stringify(data));
+    FILE.writeSync(JSON.stringify(data));
   } catch (e) {
     console.warn('No se pudo guardar la biblioteca local', e);
   }

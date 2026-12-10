@@ -16,6 +16,7 @@ import { BOOST_OPTIONS, boostLabel, getVolumeBoostDb, setVolumeBoostDb } from '@
 import { getTuning, isNormal, tuningLabel } from '@/player/tuning';
 import { getGymRamp, getGymSettings, startGymRamp, stopGymRamp } from '@/player/gym';
 import { addToQueue, playNext, removeSongFromQueue } from '@/player/store';
+import { playYoutubeSong } from '@/player/youtubeSong';
 import { albumName, artistName } from '../theme';
 import { showToast } from '../Toast';
 import { closeSheet, showSheet, type SheetOption } from './store';
@@ -139,6 +140,8 @@ export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
     coverArt: undefined,
     thumbnail: result.thumbnail,
     options: [
+      // Sin descargarla: suena en el reproductor grande como pista de YouTube.
+      { label: 'Reproducir', icon: 'play-circle-outline', onPress: () => (closeSheet(), void playYoutubeSong(source, result)) },
       { label: 'Marcar como favorita', icon: 'star-outline', onPress: later('se marcará como favorita', `«${result.title}» está en tus favoritas`, (song) => setFavorite(source, song, true)) },
       { label: 'Reproducir a continuación', icon: 'return-down-forward', onPress: later('sonará a continuación', `«${result.title}» sonará a continuación`, (song) => playNext([song])) },
       { label: 'Añadir a la cola', icon: 'list', onPress: later('se añadirá a la cola', `«${result.title}» añadida a la cola`, (song) => addToQueue([song])) },

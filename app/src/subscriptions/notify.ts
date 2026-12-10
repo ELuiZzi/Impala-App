@@ -18,6 +18,8 @@ function ensureChannel() {
   channelReady ??= Notifications.setNotificationChannelAsync(CHANNEL, {
     name: 'Suscripciones',
     description: 'Episodios nuevos de tus canales y podcasts',
+    // Existe (build/NotificationChannelManager.types.js); el lint no lee el formato compilado de expo-notifications 58.
+    // eslint-disable-next-line import/namespace
     importance: Notifications.AndroidImportance.DEFAULT,
   }).catch(() => null);
   return channelReady;

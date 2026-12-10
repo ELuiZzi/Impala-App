@@ -108,7 +108,7 @@ function save(next: Subscription[]) {
   list = next;
   listeners.forEach((l) => l());
   try {
-    FILE.write(JSON.stringify({ version: 2, episodeSpeed: speed, wifiOnly, subscriptions: next }));
+    FILE.writeSync(JSON.stringify({ version: 2, episodeSpeed: speed, wifiOnly, subscriptions: next }));
   } catch (e) {
     console.warn('No se pudieron guardar las suscripciones', e);
   }

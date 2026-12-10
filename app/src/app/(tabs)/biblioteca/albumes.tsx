@@ -38,12 +38,12 @@ export default function AlbumesScreen() {
       }
       ListEmptyComponent={
         albums.isPending ? <Loading /> : albums.isError ? <ErrorState error={albums.error} onRetry={albums.refetch} /> : searching ? (
-          albums.hasNextPage ? null : <EmptyState icon="search" title={`Sin resultados para “${query.trim()}”`} />
+          albums.hasNextPage ? undefined : <EmptyState icon="search" title={`Sin resultados para “${query.trim()}”`} />
         ) : (
           <EmptyState icon="disc" title="Sin álbumes" />
         )
       }
-      ListFooterComponent={albums.isFetchingNextPage ? <Loading /> : null}
+      ListFooterComponent={albums.isFetchingNextPage ? <Loading /> : undefined}
       onEndReached={() => !searching && albums.hasNextPage && !albums.isFetchingNextPage && albums.fetchNextPage()}
       onEndReachedThreshold={0.5}
       refreshing={albums.isRefetching && !albums.isFetchingNextPage}

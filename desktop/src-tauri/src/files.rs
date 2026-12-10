@@ -390,7 +390,8 @@ async fn upload(path: &str, url: &str, cancelled: &Arc<AtomicBool>, progress: &C
                 }
                 hasher.update(&buf[..n]);
             }
-            Ok(format!("{:x}", hasher.finalize()))
+            // md-5 0.11: el resultado ya no se formatea con {:x}; byte a byte, en hexadecimal.
+            Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
         })
         .await
         .map_err(|e| e.to_string())??

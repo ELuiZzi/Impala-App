@@ -15,8 +15,11 @@ export type PreviewState = {
   meta: PreviewMeta | null;
 };
 
-/** Datos para la barra de vista previa; `onDownload` añade el botón de descargar. */
-export type PreviewMeta = { title: string; subtitle?: string; thumbnail?: string; onDownload?: () => void };
+/**
+ * Datos para la barra de vista previa; `onDownload` añade el botón de descargar y `onExpand` deja tocar la canción
+ * para abrirla en el reproductor grande.
+ */
+export type PreviewMeta = { title: string; subtitle?: string; thumbnail?: string; onDownload?: () => void; onExpand?: () => void };
 
 /**
  * De dónde sale el audio: `direct` lo pide a YouTube desde el teléfono (lo más rápido; con `retry`, con

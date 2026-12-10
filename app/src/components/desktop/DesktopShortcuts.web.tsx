@@ -6,6 +6,7 @@ import { useMaybeSource } from '@/sources';
 import { addPcFiles, type PcFile } from '@/upload/pc';
 import { invoke, isTauri } from '@/platform/web/tauri';
 import { currentSong, next, previous, seekTo, togglePlay, usePlayer } from '@/player/store';
+import { drainRemoteCommands } from './remote';
 import { checkForUpdates } from './updates';
 import { changeVolume, toggleMute } from './volume';
 
@@ -60,6 +61,15 @@ export function DesktopShortcuts() {
       showToast(added > 0 ? `${added} archivo${added === 1 ? '' : 's'} listo${added === 1 ? '' : 's'} para subir` : 'Ya estaban en la lista', 'cloud-upload-outline');
     };
     return () => void delete w.__impalaDrop;
+  }, [source]);
+  // Órdenes de otros programas (`impala-desktop.exe --impala-cmd …`, remote.rs → __impalaRemote): esperan en Rust
+  // hasta que hay una fuente de música; las que llegaron mientras la app arrancaba se recogen al montar.
+  useEffect(() => {
+    if (!isTauri() || !source) return;
+    const w = window as { __impalaRemote?: () => void };
+    w.__impalaRemote = () => void drainRemoteCommands(source);
+    void drainRemoteCommands(source);
+    return () => void delete w.__impalaRemote;
   }, [source]);
 
   useEffect(() => {

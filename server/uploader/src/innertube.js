@@ -7,7 +7,7 @@
  */
 
 const TIMEOUT_MS = 12_000;
-const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36';
 
 /** El de yt-dlp desde 2026.08: URLs de audio directas, sin firmas ni PO token, también para YouTube Music. */
 export const VISIONOS = {

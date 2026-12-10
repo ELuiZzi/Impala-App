@@ -77,7 +77,7 @@ export default function DescargadasScreen() {
       ListEmptyComponent={
         songs.length > 0 ? (
           <EmptyState icon="search" title={`Sin resultados para “${query.trim()}”`} />
-        ) : activeSong ? null : (
+        ) : activeSong ? undefined : (
           <EmptyState
             icon="arrow-down-circle-outline"
             title="Aún no hay descargas"

@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ComponentRef, type RefObject } from 'react';
 import { Platform, type GestureResponderEvent, type View } from 'react-native';
 
 /**
@@ -35,7 +35,7 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
  * true mientras la vista está a menos de fila y media del último toque (la fila tocada y la de arriba y la de
  * abajo, con filas de `rowHeight`). Solo mide cuando hay un toque nuevo y `enabled` (textos que no caben).
  */
-export function useNearTouch(ref: RefObject<View | null>, enabled: boolean, rowHeight: number): boolean {
+export function useNearTouch(ref: RefObject<ComponentRef<typeof View> | null>, enabled: boolean, rowHeight: number): boolean {
   const [near, setNear] = useState(false);
   useEffect(() => {
     if (!enabled) return;

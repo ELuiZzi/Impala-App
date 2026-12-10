@@ -51,7 +51,7 @@ export function setCoverStyle(playlistId: string, style: number | null) {
   styles = next;
   listeners.forEach((l) => l());
   try {
-    FILE.write(JSON.stringify(next));
+    FILE.writeSync(JSON.stringify(next));
   } catch (e) {
     console.warn('No se pudo guardar el estilo de la portada', e);
   }

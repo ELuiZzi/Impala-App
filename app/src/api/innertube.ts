@@ -20,7 +20,7 @@ export type InnertubeClient = {
   context?: Record<string, string | number>;
 };
 
-const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36';
 const TIMEOUT_MS = 12_000;
 
 /** "20261011": las versiones de las apps web llevan la fecha; la del día siempre se acepta (como ytmusicapi). */

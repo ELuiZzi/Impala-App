@@ -23,7 +23,8 @@ import { isDownloaded, localCoverUri, useOffline } from '@/offline/store';
 import { describeGymRamp, stopGymRamp, useGymRamp } from '@/player/gym';
 import { isSleepTimerActive, useSleepRemaining, useSleepTimer } from '@/player/sleep';
 import { isNormal, tuningLabel, useTuning } from '@/player/tuning';
-import { currentSong, cycleRepeat, hasNextTrack, isEpisodeId, next, playerState, previous, previousTrack, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
+import { downloadYoutubeSong, youtubeVideoId } from '@/player/youtubeSong';
+import { currentSong, cycleRepeat, hasNextTrack, isEpisodeId, isExternalId, next, playerState, previous, previousTrack, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
 import { markGestureHintSeen, setPlayerControls, shouldShowGestureHint, usePlayerControls } from '@/player/controls';
 import { FeedFeedback, useFeedGestures } from '@/components/player/useFeedGestures';
 import { GestureHint } from '@/components/player/GestureHint';
@@ -188,7 +189,7 @@ export default function ReproduciendoScreen() {
     },
     extra: gestureMode ? [artDismissPan] : [],
     onDoubleTap: () => {
-      if (song && !favorite && !isEpisodeId(song.id)) setFavorite(source, song, true).catch(() => {});
+      if (song && !favorite && !isExternalId(song.id)) setFavorite(source, song, true).catch(() => {});
     },
     onLongPress: openModes,
   });
@@ -217,7 +218,10 @@ export default function ReproduciendoScreen() {
   const subtitle = [artistName(song.artist), albumName(song.album)].filter(Boolean).join(' — ');
   // Episodio de una suscripción: sin favorita, menú de canción ni letra; retroceder/adelantar en vez de anterior/siguiente.
   const episode = isEpisodeId(song.id);
-  const lyricsOn = source.capabilities.lyrics && !episode;
+  // Episodios y canciones de YouTube que no están en la biblioteca: sin favorita, menú ni letra de la fuente.
+  const external = isExternalId(song.id);
+  const youtubeId = youtubeVideoId(song.id);
+  const lyricsOn = source.capabilities.lyrics && !external;
   const jump = (deltaMs: number) => seekTo(Math.max(0, Math.min(playerState().positionMs + deltaMs, (durationMs || Infinity) - 1000)));
   // La carátula pequeña basta para sacar sus colores; si está descargada, la del teléfono.
   const artworkUrl = (downloaded ? localCoverUri(song.coverArt) : null) ?? source.coverUrl(song.coverArt, 200);
@@ -232,7 +236,17 @@ export default function ReproduciendoScreen() {
           <Marquee className="text-white text-[22px] font-bold">{song.title}</Marquee>
           <Marquee className="text-white/65 text-[19px]">{subtitle}</Marquee>
         </Reanimated.View>
-        {!episode && (
+        {youtubeId && (
+          <Pressable
+            onPress={() => downloadYoutubeSong(source, song, youtubeId)}
+            hitSlop={12}
+            className="ml-3 w-9 h-9 rounded-full bg-white/15 items-center justify-center active:opacity-50"
+            accessibilityLabel="Descargar a la biblioteca"
+          >
+            <Ionicons name="arrow-down-circle-outline" size={21} color="white" />
+          </Pressable>
+        )}
+        {!external && (
           <>
             <Pressable
               onPress={() => toggleFavorite(source, song).catch(() => {})}
@@ -343,7 +357,7 @@ export default function ReproduciendoScreen() {
   if (desktop && !lyricsFullscreen) {
     const column = Math.min(480, Math.max(320, width * 0.36));
     // Lo que queda de alto tras la barra de reproducción, los márgenes, el título y los botones (~200 px).
-    const desktopArt = Math.max(120, Math.min(column, height - PLAYER_BAR_HEIGHT - 280));
+    const desktopArt = Math.max(120, Math.min(column, height - PLAYER_BAR_HEIGHT - 360));
     return (
       <View className="flex-1 bg-black overflow-hidden">
         <StatusBar style="light" />

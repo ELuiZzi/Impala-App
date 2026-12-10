@@ -1,7 +1,7 @@
 /**
  * Sustituto de `expo-file-system` en PC (Metro lo usa solo al compilar para web, ver metro.config.js).
  *
- * La app usa la API síncrona (exists, textSync, write) como en el teléfono. En la ventana de Tauri todos los
+ * La app usa la API síncrona (exists, textSync, writeSync) como en el teléfono. En la ventana de Tauri todos los
  * archivos de texto se cargan en memoria antes de arrancar (`loadFileSystem`, desde index.web.ts) y cada
  * cambio se guarda en disco por detrás, en orden (`%APPDATA%\com.luizzi.impala`, ver storage.rs). En un
  * navegador, sin Tauri, se usa localStorage.
@@ -140,12 +140,17 @@ export class File {
     return this.textSync();
   }
 
-  write(content: string): void {
+  /** Como en expo-file-system desde SDK 58: `writeSync` escribe ya y `write` devuelve una promesa. */
+  writeSync(content: string): void {
     store.set(this.uri, content);
   }
 
+  async write(content: string): Promise<void> {
+    this.writeSync(content);
+  }
+
   create(): void {
-    if (!this.exists) this.write('');
+    if (!this.exists) this.writeSync('');
   }
 
   delete(): void {

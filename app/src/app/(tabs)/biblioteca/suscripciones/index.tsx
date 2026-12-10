@@ -57,7 +57,7 @@ export default function SuscripcionesScreen() {
           subtitle="Sigue un canal de YouTube (oraciones, misa, predicaciones…) o un podcast: toca «Añadir» y pega su enlace o el de cualquiera de sus videos."
         />
       }
-      ListFooterComponent={subs.length > 0 && canDownloadEpisodes ? <WifiOnly /> : null}
+      ListFooterComponent={subs.length > 0 && canDownloadEpisodes ? <WifiOnly /> : undefined}
       refreshing={refreshing}
       onRefresh={refresh}
       contentContainerStyle={{ paddingBottom: 32 }}

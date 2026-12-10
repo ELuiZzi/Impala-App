@@ -154,7 +154,8 @@ export default function ColaScreen() {
             keyExtractor={(e) => e.uid}
             onReorder={({ from, to }) => moveInQueue(index + 1 + from, index + 1 + to)}
             onScroll={onScroll}
-        panGesture={reorderPan}
+            // Gestos 3: la lista tipa el gesto con la API nueva; el de la API clásica funciona igual.
+            panGesture={reorderPan as never}
             onDragStart={() => {
               'worklet';
               reordering.set(true);
@@ -175,7 +176,7 @@ export default function ColaScreen() {
                     <RepeatRow key={entry.uid} entry={entry} current={i === index} onPress={() => skipTo(i)} />
                   ))}
                 </View>
-              ) : null
+              ) : undefined
             }
             renderItem={({ item, index: i }) => (
               <QueueRow

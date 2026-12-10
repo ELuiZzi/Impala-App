@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View, type LayoutChangeEvent, type TextStyle } from 'react-native';
-import { GestureDetector, type NativeGesture } from 'react-native-gesture-handler';
+import { type Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
@@ -101,12 +101,13 @@ function timeWords(line: LyricLine, next: number | null): TimedWord[] {
 export function LyricsView({ song, onSeek, scrollGesture, scrollY }: {
   song: Song;
   onSeek: (positionMs: number) => void;
-  scrollGesture: NativeGesture;
+  // Gestos 3: la API clásica (Gesture.Native) sigue, pero su tipo ya no se exporta con este nombre.
+  scrollGesture: ReturnType<typeof Gesture.Native>;
   scrollY: SharedValue<number>;
 }) {
   const lyrics = useLyrics(song.id, true);
   const position = useSmoothPosition();
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const offsets = useRef<number[]>([]);
   const [area, setArea] = useState({ width: 0, height: 0 });
   const height = area.height;

@@ -55,5 +55,5 @@ export function getItem(key: string): string | null {
 }
 
 export function setItem(key: string, value: string): void {
-  prefFile(key).write(value);
+  prefFile(key).writeSync(value);
 }

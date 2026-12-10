@@ -25,7 +25,7 @@ export type AppleImportOptions = { name: string; skip: number[]; appendTo?: stri
 /** music.apple.com/{país}/playlist/{nombre opcional}/{pl.…}; los enlaces compartidos son iguales. */
 const PLAYLIST_URL = /^https:\/\/(?:embed\.|beta\.)?music\.apple\.com\/([a-z]{2})\/playlist\/(?:[^/?#]+\/)?(pl\.[A-Za-z0-9_-]{8,80})(?:[/?#]|$)/i;
 const PAGE_TIMEOUT_MS = 20_000;
-const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
+const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36';
 /** La API que usa la web de Apple Music para ir cargando las canciones de 100 en 100 al bajar por la lista. */
 const AMP_API = 'https://amp-api.music.apple.com/v1/catalog';
 const AMP_PAGE = 100;
@@ -84,7 +84,7 @@ function changed() {
   saveTimer ??= setTimeout(() => {
     saveTimer = null;
     try {
-      FILE.write(JSON.stringify(all()));
+      FILE.writeSync(JSON.stringify(all()));
     } catch (e) {
       console.warn('No se pudieron guardar las importaciones', e);
     }

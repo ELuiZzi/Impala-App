@@ -5,7 +5,7 @@ const PLAYLIST_URL = /^https:\/\/(?:embed\.|beta\.)?music\.apple\.com\/([a-z]{2}
 const PAGE_TIMEOUT_MS = 20_000;
 const MAX_PAGE_BYTES = 8 * 1024 ** 2;
 const MAX_TRACKS = 1000;
-const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
+const BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36';
 /** La página web trae como mucho estas canciones (y su cabecera dice este mismo total aunque haya más). */
 const PAGE_CAP = 300;
 /** La API que usa la web de Apple Music para ir cargando las canciones de 100 en 100 al bajar por la lista. */

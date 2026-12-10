@@ -79,7 +79,7 @@ export async function localTrim(song: Song, keepIn: Range[]): Promise<{ duration
       if (!backupDir.exists) backupDir.create({ intermediates: true });
       await ImpalaLibrary.copySong(song.id, backupFile(song.id).uri);
       const meta: BackupMeta = { suffix: p.suffix, createdAt: Date.now(), duration, lyrics };
-      metaFile(song.id).write(JSON.stringify(meta));
+      metaFile(song.id).writeSync(JSON.stringify(meta));
       created = true;
     }
     if (!(await ImpalaLibrary.overwriteSong(song.id, output.uri))) {

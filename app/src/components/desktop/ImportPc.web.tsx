@@ -107,7 +107,7 @@ export function ImportPc() {
       data={source.capabilities.upload ? items : []}
       keyExtractor={(it) => it.path}
       ListHeaderComponent={header}
-      ListEmptyComponent={source.capabilities.upload ? <EmptyState icon="musical-notes-outline" title="Aún no hay canciones para subir" subtitle="FLAC, MP3, Opus, M4A, WAV…" /> : null}
+      ListEmptyComponent={source.capabilities.upload ? <EmptyState icon="musical-notes-outline" title="Aún no hay canciones para subir" subtitle="FLAC, MP3, Opus, M4A, WAV…" /> : undefined}
       contentContainerStyle={{ paddingBottom: 32 }}
       renderItem={({ item }) => <Row item={item} running={running} />}
     />

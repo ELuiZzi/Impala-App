@@ -53,7 +53,7 @@ function readCache(song: Song): Lyrics | null {
 function writeCache(song: Song, lyrics: Lyrics) {
   try {
     if (!cacheDir.exists) cacheDir.create({ intermediates: true });
-    cacheFile(song).write(JSON.stringify({ lyrics, at: Date.now() } satisfies CacheEntry));
+    cacheFile(song).writeSync(JSON.stringify({ lyrics, at: Date.now() } satisfies CacheEntry));
   } catch (e) {
     console.warn('No se pudo guardar la letra', e);
   }

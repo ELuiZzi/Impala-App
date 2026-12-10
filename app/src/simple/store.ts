@@ -44,7 +44,7 @@ function save(next: SimpleMode) {
   state = next;
   listeners.forEach((l) => l());
   try {
-    FILE.write(JSON.stringify(next));
+    FILE.writeSync(JSON.stringify(next));
   } catch (e) {
     console.warn('No se pudo guardar el modo sencillo', e);
   }

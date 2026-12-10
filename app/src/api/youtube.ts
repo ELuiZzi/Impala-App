@@ -7,7 +7,7 @@ import { audioStream, resetVisitor, setAudioClient, warmUp, type InnertubeClient
 import { invalidateLibrary, queryClient } from './queryClient';
 import { request, uploaderUrl, type Session } from './subsonic';
 import { cancelLocal, enqueueLocal, useLocalYoutubeJobs, waitForLocalJob, type LocalDownloadItem } from './youtubeLocal';
-import { findInLibrary } from './youtubeMatch';
+import { findInLibrary, fold } from './youtubeMatch';
 import * as ytmusic from './ytmusic';
 import type { ArtistPage, SearchResponse, YoutubeAlbumDetail, YoutubeAlbumTrack, YoutubeArtist, YoutubeResult } from './ytmusic';
 
@@ -148,13 +148,34 @@ const fetchAlbum = (session: Session | null, id: string, signal?: AbortSignal) =
     signal,
   );
 
-export function useYoutubeAlbum(id: string) {
+export function useYoutubeAlbum(id: string | null) {
   const source = useSource();
   return useQuery({
-    queryKey: albumKey(source, id),
-    queryFn: ({ signal }) => fetchAlbum(maybeSession(source), id, signal),
-    enabled: source.capabilities.youtube,
+    queryKey: albumKey(source, id ?? ''),
+    queryFn: ({ signal }) => fetchAlbum(maybeSession(source), id!, signal),
+    enabled: source.capabilities.youtube && !!id,
     staleTime: 30 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/**
+ * El álbum de YouTube Music que corresponde a un álbum de la biblioteca (mismo título y artista), para ofrecer las
+ * canciones que faltan. null si no se encuentra uno claro. Solo desde el equipo (es un extra: sin red, nada).
+ */
+export function useYoutubeAlbumFor(artist: string | null | undefined, album: string | null | undefined, enabled = true) {
+  const source = useSource();
+  const title = fold(album);
+  const who = fold(artist);
+  return useQuery({
+    queryKey: sourceKey(source, 'youtube', 'album-for', who, title),
+    queryFn: async ({ signal }) => {
+      const found = await ytmusic.searchAlbums([artist, album].filter(Boolean).join(' '), signal);
+      const sameArtist = (a: { artist: string | null }) => !who || fold(a.artist).split(' ').some((w) => w.length > 2 && who.includes(w));
+      return found.find((a) => fold(a.title) === title && sameArtist(a))?.id ?? null;
+    },
+    enabled: enabled && source.capabilities.youtube && title.length > 0,
+    staleTime: 24 * 60 * 60 * 1000,
     retry: false,
   });
 }

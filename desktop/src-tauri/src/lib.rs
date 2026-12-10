@@ -2,6 +2,7 @@ mod desktop;
 mod files;
 mod library;
 mod media;
+mod remote;
 mod storage;
 
 use std::sync::Mutex;
@@ -30,8 +31,12 @@ pub fn run() {
         updater["endpoints"] = updater_endpoint();
     }
     tauri::Builder::default()
-        // Abrir Impala otra vez muestra la ventana que ya hay (también si estaba en la bandeja).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| desktop::show_main(app)))
+        // Abrir Impala otra vez muestra la ventana que ya hay (también si estaba en la bandeja). Con `--impala-cmd`
+        // es una orden de otro programa (remote.rs): se cumple sin traer la ventana al frente.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match remote::parse(&args) {
+            Some(command) => remote::deliver(app, command),
+            None => desktop::show_main(app),
+        }))
         // Recuerda tamaño, posición y si estaba maximizada.
         .plugin(tauri_plugin_window_state::Builder::default().build())
         // Peticiones a otros sitios (YouTube, LRCLIB, el uploader del servidor) desde Rust: sin CORS.
@@ -45,10 +50,15 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("impala", files::protocol)
         .manage(files::Transfers::default())
         .manage(library::Library::default())
+        .manage(remote::Pending::default())
         .setup(|app| {
             let prefs = desktop::load_prefs(app.handle());
             app.manage(desktop::Prefs(Mutex::new(prefs)));
             desktop::setup_tray(app.handle())?;
+            // Arrancó con una orden (Impala estaba cerrado): espera en la cola a que cargue la app web.
+            if let Some(command) = remote::parse(&std::env::args().collect::<Vec<_>>()) {
+                remote::deliver(app.handle(), command);
+            }
             Ok(())
         })
         .on_window_event(desktop::on_window_event)
@@ -75,6 +85,7 @@ pub fn run() {
             media::media_copy,
             media::media_overwrite,
             media::youtube_download,
+            remote::remote_take,
             storage::fs_snapshot,
             storage::fs_write,
             storage::fs_delete,

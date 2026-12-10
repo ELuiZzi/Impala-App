@@ -65,7 +65,7 @@ function saveSort(key: string, state: SortState, initial: SongSort) {
   else next[key] = state;
   remembered = next;
   try {
-    FILE.write(JSON.stringify(next));
+    FILE.writeSync(JSON.stringify(next));
   } catch (e) {
     console.warn('No se pudo guardar el orden de la lista', e);
   }

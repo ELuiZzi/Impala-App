@@ -3,7 +3,7 @@
     "name": "Impala",
     "slug": "impala",
     "scheme": "impala",
-    "version": "1.7.1",
+    "version": "1.7.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -16,7 +16,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 13
+      "versionCode": 14
     },
     "plugins": [
       "expo-router",
@@ -73,6 +73,15 @@
           "color": "#fa2d48",
           "defaultChannel": "suscripciones"
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false
+          }
+        }
       ]
     ],
     "extra": {
@@ -80,6 +89,9 @@
     },
     "experiments": {
       "typedRoutes": true
+    },
+    "web": {
+      "output": "single"
     }
   }
 }

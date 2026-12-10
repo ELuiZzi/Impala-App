@@ -6,7 +6,7 @@ import { Artwork } from '@/components/Artwork';
 import { openPlayerActions } from '@/components/sheets/songActions';
 import { artistName, formatDuration, useThemeColor } from '@/components/theme';
 import { toggleFavorite, useIsFavorite } from '@/library/favorites';
-import { currentSong, cycleRepeat, next, previous, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
+import { currentSong, cycleRepeat, isExternalId, next, previous, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
 import { useMaybeSource } from '@/sources';
 import { PLAYER_BAR_HEIGHT, useDesktop } from './layout';
 import { setVolume, toggleMute, useVolume } from './volume';
@@ -44,7 +44,10 @@ export function PlayerBar() {
           <Marquee className="text-foreground text-sm font-semibold">{song.title}</Marquee>
           <Marquee className={`text-xs ${error ? 'text-accent' : 'text-muted'}`}>{error ?? artistName(song.artist)}</Marquee>
         </View>
-        <IconButton icon={favorite ? 'star' : 'star-outline'} color={favorite ? accent : muted} size={18} label="Favorita" onPress={() => toggleFavorite(source, song).catch(() => {})} />
+        {/* Episodios y canciones de YouTube fuera de la biblioteca: sin favorita. */}
+        {!isExternalId(song.id) && (
+          <IconButton icon={favorite ? 'star' : 'star-outline'} color={favorite ? accent : muted} size={18} label="Favorita" onPress={() => toggleFavorite(source, song).catch(() => {})} />
+        )}
       </View>
 
       {/* Controles y progreso */}
@@ -57,7 +60,9 @@ export function PlayerBar() {
       <View className="flex-row items-center justify-end gap-1" style={{ width: '28%', minWidth: 220 }}>
         <IconButton icon="chatbox-ellipses-outline" color={onPlayer ? accent : muted} label="Letra" onPress={() => (onPlayer ? router.back() : router.push(playerPath))} />
         <IconButton icon="list" color={pathname === '/cola' ? accent : muted} label="A continuación" onPress={() => (pathname === '/cola' ? router.back() : router.push('/cola'))} />
-        <IconButton icon="ellipsis-horizontal" color={muted} label="Más opciones" onPress={() => openPlayerActions(source, song)} />
+        {!isExternalId(song.id) && (
+          <IconButton icon="ellipsis-horizontal" color={muted} label="Más opciones" onPress={() => openPlayerActions(source, song)} />
+        )}
         <Volume color={foreground} muted={muted} accent={accent} />
       </View>
     </View>

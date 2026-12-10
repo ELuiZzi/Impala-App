@@ -295,7 +295,7 @@ export async function searchSongs(query: string, signal?: AbortSignal): Promise<
   return playable(songs).slice(0, SONG_LIMIT).map(songResult);
 }
 
-async function searchAlbums(query: string, signal?: AbortSignal): Promise<YoutubeAlbum[]> {
+export async function searchAlbums(query: string, signal?: AbortSignal): Promise<YoutubeAlbum[]> {
   const rows = await searchRows(query, 'albums', signal);
   const found = rows.map((data) => {
     const info = parseSongRuns(resultRuns(data), true);

@@ -90,7 +90,7 @@ export function loadOffline() {
 }
 
 function saveIndex(index: Index) {
-  INDEX_FILE.write(JSON.stringify(index));
+  INDEX_FILE.writeSync(JSON.stringify(index));
   set({ index });
 }
 

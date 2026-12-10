@@ -102,9 +102,15 @@ function applyNative(e: StateEvent) {
 /** Episodios de suscripciones: no son de la biblioteca (ni escuchas ni scrobbles). */
 export const isEpisodeId = (id: string | null | undefined) => !!id?.startsWith('ep:');
 
+/** Canciones de YouTube que suenan sin estar en la biblioteca (desde Buscar). */
+export const isYoutubeId = (id: string | null | undefined) => !!id?.startsWith('yt:');
+
+/** Ni de la biblioteca ni del servidor: sin escuchas, scrobbles, favorita ni letra de la fuente. */
+export const isExternalId = (id: string | null | undefined) => isEpisodeId(id) || isYoutubeId(id);
+
 /** Last.fm/Navidrome: cuenta como escuchada a partir de la mitad o de 4 minutos. */
 function maybeScrobble(song: Song | undefined) {
-  if (!source || !song || isEpisodeId(song.id)) return;
+  if (!source || !song || isExternalId(song.id)) return;
   const durationMs = (song.duration ?? 0) * 1000;
   const threshold = Math.min(durationMs / 2, 4 * 60 * 1000);
   if (durationMs > 0 && listenedMs >= threshold) {
@@ -129,7 +135,7 @@ export async function initPlayer(s: MusicSource) {
         if (previous && previous.id !== e.trackId) maybeScrobble(previous);
         listenedMs = 0;
         set({ index: e.index, error: null });
-        if (source && e.trackId && !isEpisodeId(e.trackId)) source.scrobble(e.trackId, false).catch(() => {});
+        if (source && e.trackId && !isExternalId(e.trackId)) source.scrobble(e.trackId, false).catch(() => {});
       }),
       ImpalaPlayer.addListener('onError', (e) => set({ error: describeError(e.code, e.message) })),
       // Botón de aleatorio de la notificación: lo mismo que el de la app.
@@ -349,6 +355,10 @@ async function reorderUpcoming(order: (items: Upcoming[]) => Upcoming[]) {
 }
 
 export const togglePlay = () => (state.playWhenReady ? ImpalaPlayer.pause() : ImpalaPlayer.play());
+export const play = () => ImpalaPlayer.play();
+export const pause = () => ImpalaPlayer.pause();
+/** ¿Ya hay fuente conectada? Hasta entonces playSongs no hace nada (al arrancar la app). */
+export const playerReady = () => source !== null;
 export const next = () => ImpalaPlayer.next();
 export const previous = () => ImpalaPlayer.previous();
 /**

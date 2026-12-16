@@ -105,3 +105,35 @@ export async function stopPreview() {
   release();
   send({ state: 'stopped' });
 }
+
+/**
+ * Pre-descarga (Descubrir): en el PC el audio de YouTube pasa por la app (files.rs, /remote), que guarda en memoria
+ * bloques de 1 MB. Se piden el del principio (cabecera e índice) y el del coro, calculado con el tamaño (`clen`) y la
+ * duración (`dur`) que trae la URL de googlevideo: al llegar a esa canción, el <audio> los encuentra ya bajados.
+ */
+const PROXY = 'http://impala.localhost/remote?';
+let prefetching: AbortController | null = null;
+
+export async function prefetchPreview(url: string, positionMs: number) {
+  if (!url.startsWith(PROXY)) return;
+  prefetching?.abort();
+  const ctrl = new AbortController();
+  prefetching = ctrl;
+  let at = 0;
+  try {
+    const inner = new URL(new URL(url).searchParams.get('u') ?? '');
+    const size = Number(inner.searchParams.get('clen'));
+    const dur = Number(inner.searchParams.get('dur'));
+    if (size > 0 && dur > 0) at = Math.floor(size * Math.min(1, positionMs / 1000 / dur));
+  } catch {
+    // Sin tamaño conocido: solo el principio.
+  }
+  const ranges = [0, at].filter((v, i, all) => all.indexOf(v) === i);
+  for (const start of ranges) {
+    if (ctrl.signal.aborted) return;
+    await fetch(url, { headers: { Range: `bytes=${start}-` }, signal: ctrl.signal })
+      .then((r) => r.arrayBuffer())
+      .catch(() => {});
+  }
+  if (prefetching === ctrl) prefetching = null;
+}

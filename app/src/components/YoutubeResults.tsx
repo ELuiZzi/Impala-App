@@ -8,17 +8,19 @@ import {
   prefetchYoutubeAlbum,
   useYoutubeDownloads,
   useYoutubeSearch,
-  youtubePreviewSource,
   type YoutubeAlbum,
   type YoutubeArtistResult,
   type YoutubeJob,
   type YoutubeResult,
 } from '@/api/youtube';
-import { useMaybeServerSession, useSource } from '@/sources';
-import { openYoutubeActions } from '@/components/sheets/songActions';
-import { getPreview, stopPreview, togglePreview, usePreview } from '@/player/preview';
-import { playYoutubeSong } from '@/player/youtubeSong';
-import { usePlayer } from '@/player/store';
+import { fold, matchSong } from '@/api/youtubeMatch';
+import { useSource, type Song } from '@/sources';
+import { openSongActions, openYoutubeActions } from '@/components/sheets/songActions';
+import { SongRow } from '@/components/rows';
+import { rememberArtist, rememberSong, useSearchHistory } from '@/search/history';
+import { SearchHistory } from './SearchHistory';
+import { playYoutubeMix, playYoutubeQueue } from '@/player/youtubeQueue';
+import { currentSong, playSongs, usePlayer } from '@/player/store';
 import { contextMenu } from './desktop/contextMenu';
 import { EmptyState, ErrorState, Loading } from './states';
 import { formatDuration, useThemeColor } from './theme';
@@ -40,20 +42,27 @@ function formatViews(views: number | null): string | null {
 
 /**
  * Resultados de YouTube (pedidos desde el teléfono; el servidor, de respaldo): primero las canciones
- * de YouTube Music (el audio oficial) y después los videos. Tocar uno lo escucha como vista previa; la
+ * de YouTube Music (el audio oficial) y después los videos. Tocar uno lo pone en el reproductor grande; la
  * flecha lo descarga.
  */
 /** Álbumes que se piden por adelantado al llegar los resultados: los que más se suelen abrir. */
 const PREFETCH_ALBUMS = 4;
 
-export function YoutubeResults({ query }: { query: string }) {
+/** Canciones de la biblioteca sin equivalente en YouTube que se muestran (subidas, grabaciones…), arriba y al final. */
+const LIBRARY_ONLY_MAX = 5;
+
+/**
+ * `library`: lo que la búsqueda encontró en la biblioteca. Los resultados que ya tienes llevan la palomita verde y
+ * se reproducen completos; lo que solo está en la biblioteca sale arriba. Sin YouTube (sin conexión), la biblioteca.
+ */
+export function YoutubeResults({ query, library = [] }: { query: string; library?: Song[] }) {
   const source = useSource();
   const { music, videos } = useYoutubeSearch(query);
   const { jobs, start, cancel } = useYoutubeDownloads();
   const muted = useThemeColor('muted');
+  const history = useSearchHistory();
+  const hasHistory = history.songs.length + history.artists.length > 0;
 
-  // La vista previa no sigue sonando al salir de los resultados o cambiar de búsqueda.
-  useEffect(() => stopPreview, [query]);
 
   // Los primeros álbumes se cargan mientras se leen los resultados: abrirlos es instantáneo.
   const albums = music.data?.albums ?? [];
@@ -63,23 +72,54 @@ export function YoutubeResults({ query }: { query: string }) {
   }, [prefetchIds, source]);
 
   if (!query) {
+    if (hasHistory) return <SearchHistory />;
     return (
       <EmptyState
-        icon="logo-youtube"
-        title="Busca en YouTube"
-        subtitle="Escribe lo que buscas o pega un enlace de YouTube. Toca un resultado para escucharlo antes de descargarlo."
+        icon="search"
+        title="Busca música"
+        subtitle="Escribe lo que buscas o pega un enlace de YouTube. Lo que ya tienes lleva la palomita verde; lo demás suena al tocarlo, seguido de más canciones del artista y parecidas."
       />
     );
   }
+  const librarySection = (songs: Song[], title = 'En tu biblioteca') =>
+    songs.length > 0 && (
+      <View className="mb-4">
+        <Text className="text-foreground text-[22px] font-bold px-5 mb-1">{title}</Text>
+        {songs.map((song, i) => (
+          <SongRow key={song.id} song={song} onPress={() => (rememberSong({ library: song }), playSongs(songs, i))} onMore={() => openSongActions(source, song)} />
+        ))}
+      </View>
+    );
   // La música llega antes; si falla, los videos aún pueden mostrarse.
-  if (music.isPending && videos.isPending) return <Loading />;
-  if (music.isError && videos.isError) return <ErrorState error={music.error} onRetry={() => (music.refetch(), videos.refetch())} />;
+  if (music.isPending && videos.isPending) return <View>{librarySection(library.slice(0, LIBRARY_ONLY_MAX))}<Loading /></View>;
+  if (music.isError && videos.isError) {
+    // Sin YouTube (sin conexión, YouTube caído): al menos lo que ya tienes.
+    if (library.length > 0) return <View>{librarySection(library)}</View>;
+    return <ErrorState error={music.error} onRetry={() => (music.refetch(), videos.refetch())} />;
+  }
 
   const songs = (music.data?.results ?? []).filter((r) => r.kind === 'song');
   const artists = music.data?.artists ?? [];
   const seen = new Set(songs.map((s) => s.id));
   const videoResults = (videos.data?.results ?? []).filter((r) => r.kind === 'video' && !seen.has(r.id));
-  const nothing = songs.length + albums.length + artists.length + videoResults.length === 0;
+  // Cada resultado que ya está en la biblioteca, con su canción; lo de la biblioteca sin pareja, arriba.
+  const owned = new Map<string, Song>();
+  for (const r of [...songs, ...videoResults]) {
+    const song = matchSong(library, r);
+    if (song) owned.set(r.id, song);
+  }
+  const matched = new Set([...owned.values()].map((s) => s.id));
+  // Sin pareja en YouTube: arriba solo si su título es lo que se buscó (una grabación propia, una subida); el resto
+  // (p. ej. al buscar un artista, sus canciones que YouTube no puso entre las primeras), al final.
+  const unmatched = music.isPending ? [] : library.filter((s) => !matched.has(s.id));
+  const q = fold(query);
+  const isTitleHit = (song: Song) => {
+    const title = fold(song.title);
+    return title.length >= 3 && (q.includes(title) || title.includes(q));
+  };
+  const libraryTop = unmatched.filter(isTitleHit).slice(0, LIBRARY_ONLY_MAX);
+  const libraryMore = unmatched.filter((s) => !isTitleHit(s)).slice(0, LIBRARY_ONLY_MAX);
+  const nothing = songs.length + albums.length + artists.length + videoResults.length + unmatched.length === 0;
   if (nothing && !music.isPending && !videos.isPending) return <EmptyState icon="sad-outline" title={`Sin resultados para “${query}”`} />;
 
   // El trabajo más reciente de cada video (la lista llega ordenada de más nuevo a más viejo).
@@ -91,20 +131,21 @@ export function YoutubeResults({ query }: { query: string }) {
       <View className="mb-4">
         <Text className="text-foreground text-[22px] font-bold px-5 mb-1">{title}</Text>
         {items.map((r) => (
-          <ResultRow key={r.id} result={r} job={jobByVideo.get(r.id)} onDownload={() => start(r)} onCancel={(id) => cancel([id])} />
+          <ResultRow key={r.id} result={r} job={jobByVideo.get(r.id)} librarySong={owned.get(r.id)} remember onDownload={() => start(r)} onCancel={(id) => cancel([id])} />
         ))}
       </View>
     );
 
   return (
     <View>
+      {librarySection(libraryTop)}
       {music.isPending && <Loading />}
       {/* Artistas y álbumes, en carrusel, arriba: después de 15 canciones quedarían fuera de la vista. */}
       {artists.length > 0 && (
         <View className="mb-4">
           <Text className="text-foreground text-[22px] font-bold px-5 mb-2">Artistas</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16, paddingHorizontal: 20 }}>
-            {artists.map((a) => <ArtistTile key={a.id} artist={a} />)}
+            {artists.map((a) => <ArtistTile key={a.id} artist={a} remember />)}
           </ScrollView>
         </View>
       )}
@@ -118,6 +159,7 @@ export function YoutubeResults({ query }: { query: string }) {
       )}
       {section('Canciones', songs)}
       {section('Videos', videoResults)}
+      {librarySection(libraryMore, 'Más en tu biblioteca')}
       {videos.isPending && !music.isPending && (
         <View className="flex-row items-center justify-center gap-2 py-4">
           <ActivityIndicator size="small" color={muted} />
@@ -129,10 +171,10 @@ export function YoutubeResults({ query }: { query: string }) {
 }
 
 /** Artista de YouTube Music: foto redonda; abre su página (populares, álbumes, sencillos). */
-function ArtistTile({ artist }: { artist: YoutubeArtistResult }) {
+export function ArtistTile({ artist, remember = false }: { artist: YoutubeArtistResult; remember?: boolean }) {
   return (
     <Pressable
-      onPress={() => router.push({ pathname: '/youtube-artist/[id]', params: { id: artist.id, name: artist.name } })}
+      onPress={() => (remember && rememberArtist({ youtube: artist }), router.push({ pathname: '/youtube-artist/[id]', params: { id: artist.id, name: artist.name } }))}
       className="w-28 items-center active:opacity-60"
       accessibilityLabel={`Abrir el artista ${artist.name}`}
     >
@@ -177,15 +219,28 @@ export function AlbumTile({ album }: { album: YoutubeAlbum }) {
   );
 }
 
-export function ResultRow({ result, job, onDownload, onCancel }: { result: YoutubeResult; job?: YoutubeJob; onDownload: () => Promise<void>; onCancel?: (jobId: string) => Promise<void> }) {
+export function ResultRow({ result, job, librarySong, remember = false, list, onDownload, onCancel }: {
+  result: YoutubeResult;
+  /**
+   * La lista de la que sale (un álbum): al tocarla suena esa lista desde aquí. Sin ella, la canción y detrás su mezcla
+   * (más del artista y de su radio).
+   */
+  list?: YoutubeResult[];
+  job?: YoutubeJob;
+  /** La misma canción ya en la biblioteca: palomita verde, y tocarla la reproduce completa. */
+  librarySong?: Song;
+  /** Desde el buscador: al reproducirla se guarda en su historial. */
+  remember?: boolean;
+  onDownload: () => Promise<void>;
+  onCancel?: (jobId: string) => Promise<void>;
+}) {
   const source = useSource();
-  const session = useMaybeServerSession();
   const accent = useThemeColor('accent');
   const muted = useThemeColor('muted');
   const [sending, setSending] = useState(false);
-  const mainPlaying = usePlayer((s) => s.playWhenReady);
-  const preview = usePreview((s) => (s.id === result.id ? s.status : null));
-  const progress = usePreview((s) => (s.id === result.id ? s.progress : 0));
+  const isCurrent = usePlayer((s) => currentSong(s)?.id === `yt:${result.id}` || (!!librarySong && currentSong(s)?.id === librarySong.id));
+  // Mientras se consigue el audio (1-2 s) antes de abrir el reproductor grande.
+  const [starting, setStarting] = useState(false);
   const active = sending || job?.status === 'queued' || job?.status === 'downloading' || job?.status === 'processing';
 
   async function download() {
@@ -199,16 +254,22 @@ export function ResultRow({ result, job, onDownload, onCancel }: { result: Youtu
     }
   }
 
-  const listen = () =>
-    togglePreview(result.id, youtubePreviewSource(session, result.id), mainPlaying, {
-      title: result.title,
-      subtitle: result.artist ?? result.channel ?? undefined,
-      thumbnail: result.thumbnail,
-      onDownload: job?.status === 'done' ? undefined : download,
-      // Al reproductor grande, siguiendo donde iba la vista previa.
-      onExpand: () => void playYoutubeSong(source, result, getPreview().id === result.id ? getPreview().positionMs : 0),
-    });
-  const more = () => openYoutubeActions(source, result);
+  // Sin vista previa: directo al reproductor grande (lo que ya está en la biblioteca, tu copia).
+  const listen = async () => {
+    if (remember) rememberSong(librarySong ? { library: librarySong } : { youtube: result });
+    if (librarySong) return void playSongs([librarySong], 0);
+    if (isCurrent) return router.push('/reproduciendo');
+    if (starting) return;
+    setStarting(true);
+    try {
+      const at = list?.findIndex((r) => r.id === result.id) ?? -1;
+      await (list && at >= 0 ? playYoutubeQueue(source, result, list.slice(at + 1)) : playYoutubeMix(source, result));
+    } finally {
+      setStarting(false);
+    }
+  };
+  const more = () => (librarySong ? openSongActions(source, librarySong) : openYoutubeActions(source, result));
+  const owned = !!librarySong || job?.status === 'done';
 
   // Tocar el indicador de una descarga en curso permite cancelarla.
   const confirmCancel = () =>
@@ -221,13 +282,13 @@ export function ResultRow({ result, job, onDownload, onCancel }: { result: Youtu
 
   const detail =
     job?.status === 'queued' && job.waitingUntil ? `En pausa: YouTube pidió esperar (hasta las ${clock(job.waitingUntil)})`
+    : job?.status === 'queued' && job.error ? job.error
     : job?.status === 'queued' ? 'En cola…'
     : job?.status === 'downloading' ? `Descargando… ${Math.round(job.progress * 100)}%`
     : job?.status === 'processing' ? 'Guardando en la biblioteca…'
     : job?.status === 'done' ? (job.duplicate ? 'Ya estaba en tu biblioteca' : 'En tu biblioteca')
     : job?.status === 'error' ? job.error
-    : job?.status === 'cancelled' ? 'Descarga cancelada'
-    : preview === 'error' ? 'No se pudo reproducir la vista previa'
+    : job?.status === 'cancelled' && !librarySong ? 'Descarga cancelada'
     : result.kind === 'song'
       ? [result.artist, result.album, formatDuration(result.durationSec ?? undefined)].filter(Boolean).join(' · ')
       : [result.artist, result.channel && result.channel !== result.artist ? result.channel : null, formatDuration(result.durationSec ?? undefined), formatViews(result.views)]
@@ -238,20 +299,16 @@ export function ResultRow({ result, job, onDownload, onCancel }: { result: Youtu
     <Pressable onPress={listen} onLongPress={more} {...contextMenu(more)} className="flex-row items-center pl-5 pr-3 active:bg-card" accessibilityLabel={`Escuchar ${result.title}`}>
       <View className="w-12 h-12">
         <StyledImage source={{ uri: result.thumbnail }} contentFit="cover" cachePolicy="disk" className="w-12 h-12 rounded-md bg-card" />
-        <View className={`absolute inset-0 items-center justify-center rounded-md ${preview ? 'bg-black/50' : ''}`}>
-          {preview === 'loading' ? (
+        {starting && (
+          <View className="absolute inset-0 items-center justify-center rounded-md bg-black/50">
             <ActivityIndicator size="small" color="white" />
-          ) : preview === 'playing' ? (
-            <Ionicons name="stop" size={20} color="white" />
-          ) : preview === 'paused' ? (
-            <Ionicons name="play" size={20} color="white" />
-          ) : null}
-        </View>
+          </View>
+        )}
       </View>
       <View className="flex-1 flex-row items-center ml-3 py-2.5 border-b border-separator">
         <View className="flex-1">
           <View className="flex-row items-center">
-            <ListMarquee always={!!preview && preview !== 'error'} className={`text-base ${preview && preview !== 'error' ? 'text-accent' : 'text-foreground'}`} containerClassName="flex-shrink">
+            <ListMarquee always={isCurrent} className={`text-base ${isCurrent ? 'text-accent' : 'text-foreground'}`} containerClassName="flex-shrink">
               {result.title}
             </ListMarquee>
             {result.explicit && (
@@ -260,19 +317,14 @@ export function ResultRow({ result, job, onDownload, onCancel }: { result: Youtu
               </View>
             )}
           </View>
-          <ListMarquee className={`text-sm ${job?.status === 'error' || preview === 'error' ? 'text-accent' : 'text-muted'}`}>{detail}</ListMarquee>
-          {(preview === 'playing' || preview === 'paused') && (
-            <View className="h-0.5 mt-1 rounded-full bg-separator overflow-hidden">
-              <View style={{ width: `${Math.round(progress * 100)}%` }} className="h-full bg-accent" />
-            </View>
-          )}
+          <ListMarquee className={`text-sm ${job?.status === 'error' ? 'text-accent' : 'text-muted'}`}>{detail}</ListMarquee>
         </View>
         <View className="w-9 items-end">
           {active ? (
             <Pressable onPress={confirmCancel} disabled={!job || !onCancel} hitSlop={10} accessibilityLabel="Cancelar descarga">
               <ActivityIndicator size="small" color={accent} />
             </Pressable>
-          ) : job?.status === 'done' ? (
+          ) : owned ? (
             <Ionicons name="checkmark-circle" size={24} color="#34c759" />
           ) : (
             <Pressable onPress={download} hitSlop={10} className="active:opacity-50" accessibilityLabel={source.kind === 'local' ? `Descargar al ${DEVICE}` : 'Descargar al servidor'}>

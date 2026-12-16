@@ -67,12 +67,68 @@ function ensureGraph() {
 }
 
 export function applyTuning(deck: Deck) {
+  const id = deck.track?.id ?? '';
   const t = tuningFor(deck.track?.id);
+  const ease = eases.get(deck);
+  // Otra canción en este deck: la entrada suave de la anterior se corta.
+  if (ease && ease.id !== id) cancelEase(deck);
+  const normal = t.speed === 1 && t.semitones === 0 && t.reverb === 0;
+  if (!eases.has(deck) && easeRequest?.id === id && Date.now() - easeRequest.at < EASE_REQUEST_TTL_MS && !normal) {
+    easeRequest = null;
+    startEase(deck, id);
+  }
+  setTuning(deck, t, eases.get(deck)?.f ?? 1);
+}
+
+/** `f`: cuánto de los ajustes se aplica (0 = normal, 1 = todo), para la entrada suave. */
+function setTuning(deck: Deck, t: ReturnType<typeof tuningFor>, f: number) {
+  const rate = 1 + (t.speed - 1) * f;
   deck.audio.preservesPitch = !t.vinyl;
-  deck.audio.defaultPlaybackRate = t.speed;
-  deck.audio.playbackRate = t.speed;
-  deck.chain?.setPitchRatio(Math.pow(2, t.semitones / 12));
-  deck.chain?.setReverb(t.reverb / 100);
+  deck.audio.defaultPlaybackRate = rate;
+  deck.audio.playbackRate = rate;
+  deck.chain?.setPitchRatio(Math.pow(2, (t.semitones * f) / 12));
+  deck.chain?.setReverb((t.reverb / 100) * f);
+}
+
+// --- Entrada suave de los ajustes (viene de la vista previa, que suena sin ellos) ---
+
+/** Lo que tarda en llegar a la velocidad elegida, contando solo el tiempo sonando. */
+const EASE_MS = 3000;
+const EASE_STEP_MS = 100;
+const EASE_REQUEST_TTL_MS = 30_000;
+let easeRequest: { id: string; at: number } | null = null;
+const eases = new Map<Deck, { id: string; elapsedMs: number; f: number; timer: ReturnType<typeof setInterval> }>();
+
+/** La próxima vez que `songId` empiece, su velocidad, tono y reverberación entran poco a poco desde lo normal. */
+export function easeInTuning(songId: string) {
+  easeRequest = { id: songId, at: Date.now() };
+}
+
+function startEase(deck: Deck, id: string) {
+  const ease = {
+    id,
+    elapsedMs: 0,
+    f: 0,
+    timer: setInterval(() => {
+      if (!deck.audio.paused && deck.audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) ease.elapsedMs += EASE_STEP_MS;
+      const x = Math.min(1, ease.elapsedMs / EASE_MS);
+      ease.f = x * x * (3 - 2 * x);
+      if (x >= 1) {
+        cancelEase(deck);
+        applyTuning(deck);
+        emitState();
+      } else {
+        setTuning(deck, tuningFor(id), ease.f);
+      }
+    }, EASE_STEP_MS),
+  };
+  eases.set(deck, ease);
+}
+
+function cancelEase(deck: Deck) {
+  const ease = eases.get(deck);
+  if (ease) clearInterval(ease.timer);
+  eases.delete(deck);
 }
 
 export function applyTuningToAll() {

@@ -57,7 +57,7 @@ internal object StreamCache {
     }
 
     override fun open(dataSpec: DataSpec): Long {
-      val source = if (dataSpec.uri.getQueryParameter("format") == "raw") cached else plain
+      val source = if (cacheable(dataSpec.uri)) cached else plain
       current = source
       return source.open(dataSpec)
     }
@@ -76,6 +76,22 @@ internal object StreamCache {
         current = null
       }
     }
+  }
+
+  /**
+   * Originales del servidor (`format=raw`) y el audio de YouTube (googlevideo.com, archivos de tamaño fijo): la
+   * vista previa lo baja y, al abrirla en el reproductor grande, el principal empieza desde lo ya descargado.
+   */
+  private fun cacheable(uri: Uri): Boolean =
+    uri.getQueryParameter("format") == "raw" || uri.host?.endsWith(".googlevideo.com") == true
+
+  /**
+   * Para la vista previa: cada fuente pide la caché vigente (el servicio la libera al cerrarse y la vuelve a crear),
+   * así nunca escribe en una ya liberada.
+   */
+  fun lazyDataSourceFactory(context: Context, upstream: DataSource.Factory): DataSource.Factory {
+    val app = context.applicationContext
+    return DataSource.Factory { dataSourceFactory(app, upstream).createDataSource() }
   }
 
   @Synchronized

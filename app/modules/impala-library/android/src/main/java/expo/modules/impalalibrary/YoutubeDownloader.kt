@@ -11,12 +11,16 @@ import android.media.MediaMuxer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.util.Log
+import android.os.SystemClock
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -49,8 +53,9 @@ class DownloadCancelled : Exception("Descarga cancelada")
 
 /**
  * Descarga el audio de YouTube al teléfono, sin ffmpeg: el m4a de YouTube viene fragmentado (DASH), así que se
- * re-empaqueta con MediaExtractor + MediaMuxer (sin recodificar) en un MP4 normal, se le escriben las
- * etiquetas y la carátula (Mp4Tagger) y se guarda en la carpeta pública con MediaStore. Android lo indexa al
+ * re-empaqueta en un MP4 normal con las etiquetas y la carátula dentro, en una sola pasada y directo a la carpeta
+ * pública con MediaStore (Mp4Defrag, ~0,2 s). Si el archivo trae algo que Mp4Defrag no maneja, se usa el camino
+ * anterior: MediaExtractor + MediaMuxer (1-4 s) y después Mp4Tagger. Android lo indexa al
  * terminar y el ContentObserver del módulo avisa a la biblioteca.
  *
  * Una descarga a la vez (la cola la lleva el JS). Corre en su propio hilo: sigue aunque se cambie de pantalla,
@@ -61,6 +66,8 @@ class YoutubeDownloader(
   private val onProgress: (jobId: String, stage: String, progress: Double) -> Unit,
 ) {
   private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "impala-youtube").apply { isDaemon = true } }
+  /** Tareas secundarias de una descarga (la carátula, en paralelo al audio). */
+  private val helpers = Executors.newCachedThreadPool { r -> Thread(r, "impala-youtube-aux").apply { isDaemon = true } }
   private val cancelled = ConcurrentHashMap.newKeySet<String>()
   private val active = AtomicReference<HttpURLConnection?>(null)
 
@@ -89,19 +96,48 @@ class YoutubeDownloader(
   }
 
   private fun run(job: YoutubeDownload, work: File): Map<String, Any?> {
+    val t0 = SystemClock.elapsedRealtime()
+    // La carátula se baja a la vez que el audio (es otra conexión y no depende de él).
+    val coverTask = helpers.submit<ByteArray?> {
+      job.coverUrls.firstNotNullOfOrNull { runCatching { squareCover(get(it, job.userAgent)) }.getOrNull() }
+    }
     val raw = File(work, "audio.mp4")
-    fetchAudio(job, raw)
+    try {
+      fetchAudio(job, raw)
+    } catch (e: Exception) {
+      coverTask.cancel(true)
+      throw e
+    }
     check(job)
+    val t1 = SystemClock.elapsedRealtime()
     onProgress(job.jobId, "processing", 1.0)
+    val cover = runCatching { coverTask.get(COVER_WAIT_S, TimeUnit.SECONDS) }.getOrNull()
+    val t2 = SystemClock.elapsedRealtime()
+    val tags = job.tags.copy(cover = cover)
+
+    // Camino rápido: re-empaquetado propio (Mp4Defrag) con las etiquetas dentro, escrito directo en su sitio.
+    val fragmented = runCatching { Mp4Defrag.isFragmented(raw) }.getOrDefault(false)
+    if (fragmented) {
+      try {
+        val saved = store(job) { out -> Mp4Defrag.write(raw, BufferedOutputStream(out, 256 * 1024), Mp4Tagger.udtaFor(tags)) }
+        Log.i(TAG, "tiempos ${job.baseName}: audio ${t1 - t0} ms, carátula +${t2 - t1}, re-empaquetar y guardar ${SystemClock.elapsedRealtime() - t2}, total ${SystemClock.elapsedRealtime() - t0} (propio)")
+        return saved
+      } catch (e: Mp4Defrag.Unsupported) {
+        Log.w(TAG, "re-empaquetado propio no aplicable (${e.message}); se usa MediaMuxer")
+      }
+    }
+
+    // Camino de siempre: MediaExtractor + MediaMuxer y después las etiquetas.
     val remuxed = File(work, "remux.m4a")
     remux(raw, remuxed, job)
     raw.delete()
-    val cover = job.coverUrls.firstNotNullOfOrNull { runCatching { squareCover(get(it, job.userAgent)) }.getOrNull() }
     val tagged = File(work, "tagged.m4a")
-    Mp4Tagger.write(remuxed, tagged, job.tags.copy(cover = cover))
+    Mp4Tagger.write(remuxed, tagged, tags)
     remuxed.delete()
     check(job)
-    return store(tagged, job)
+    val saved = store(job) { out -> tagged.inputStream().use { it.copyTo(out) } }
+    Log.i(TAG, "tiempos ${job.baseName}: audio ${t1 - t0} ms, carátula +${t2 - t1}, remux+tags+guardar ${SystemClock.elapsedRealtime() - t2}, total ${SystemClock.elapsedRealtime() - t0} (MediaMuxer)")
+    return saved
   }
 
   // --- 1. Descarga -----------------------------------------------------------------------------------
@@ -220,7 +256,8 @@ class YoutubeDownloader(
 
   // --- 3. A la carpeta pública -----------------------------------------------------------------------
 
-  private fun store(file: File, job: YoutubeDownload): Map<String, Any?> {
+  /** Crea el archivo final y deja que `write` lo llene (así el re-empaquetado escribe directo, sin copia intermedia). */
+  private fun store(job: YoutubeDownload, write: (OutputStream) -> Unit): Map<String, Any?> {
     val name = "${job.baseName}.m4a"
     val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension("m4a") ?: "audio/mp4"
     val resolver = context.contentResolver
@@ -229,7 +266,7 @@ class YoutubeDownloader(
     if (job.folder.startsWith("/")) {
       val dir = File(job.folder).apply { mkdirs() }
       val target = File(dir, name)
-      file.copyTo(target, overwrite = true)
+      target.outputStream().use(write)
       return result(Uri.fromFile(target), target.name)
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -246,7 +283,7 @@ class YoutubeDownloader(
       val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(volume), values)
         ?: throw Exception("Android no dejó crear el archivo")
       try {
-        resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: throw Exception("No se pudo escribir el archivo")
+        resolver.openOutputStream(uri)?.use(write) ?: throw Exception("No se pudo escribir el archivo")
         resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
       } catch (e: Exception) {
         runCatching { resolver.delete(uri, null, null) }
@@ -260,7 +297,12 @@ class YoutubeDownloader(
     var target = File(dir, name)
     var i = 1
     while (target.exists()) target = File(dir, "${job.baseName} (${i++}).m4a")
-    file.copyTo(target)
+    try {
+      target.outputStream().use(write)
+    } catch (e: Exception) {
+      target.delete()
+      throw e
+    }
     val latch = CountDownLatch(1)
     var scanned: Uri? = null
     MediaScannerConnection.scanFile(context, arrayOf(target.path), arrayOf(mime)) { _, uri -> scanned = uri; latch.countDown() }
@@ -271,6 +313,8 @@ class YoutubeDownloader(
   private fun result(uri: Uri, fileName: String) = mapOf("id" to uri.lastPathSegment, "uri" to uri.toString(), "fileName" to fileName)
 
   companion object {
+    private const val COVER_WAIT_S = 15L
+    private const val TAG = "ImpalaYT"
     private const val CHUNK = 10L * 1024 * 1024
     private const val TIMEOUT_MS = 20_000
     private const val PROGRESS_MS = 300L

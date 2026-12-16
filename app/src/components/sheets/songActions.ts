@@ -16,7 +16,8 @@ import { BOOST_OPTIONS, boostLabel, getVolumeBoostDb, setVolumeBoostDb } from '@
 import { getTuning, isNormal, tuningLabel } from '@/player/tuning';
 import { getGymRamp, getGymSettings, startGymRamp, stopGymRamp } from '@/player/gym';
 import { addToQueue, playNext, removeSongFromQueue } from '@/player/store';
-import { playYoutubeSong } from '@/player/youtubeSong';
+import { playYoutubeMix } from '@/player/youtubeQueue';
+import { youtubeResultOf, youtubeVideoId } from '@/player/youtubeSong';
 import { albumName, artistName } from '../theme';
 import { showToast } from '../Toast';
 import { closeSheet, showSheet, type SheetOption } from './store';
@@ -141,7 +142,7 @@ export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
     thumbnail: result.thumbnail,
     options: [
       // Sin descargarla: suena en el reproductor grande como pista de YouTube.
-      { label: 'Reproducir', icon: 'play-circle-outline', onPress: () => (closeSheet(), void playYoutubeSong(source, result)) },
+      { label: 'Reproducir', icon: 'play-circle-outline', onPress: () => (closeSheet(), void playYoutubeMix(source, result)) },
       { label: 'Marcar como favorita', icon: 'star-outline', onPress: later('se marcará como favorita', `«${result.title}» está en tus favoritas`, (song) => setFavorite(source, song, true)) },
       { label: 'Reproducir a continuación', icon: 'return-down-forward', onPress: later('sonará a continuación', `«${result.title}» sonará a continuación`, (song) => playNext([song])) },
       { label: 'Añadir a la cola', icon: 'list', onPress: later('se añadirá a la cola', `«${result.title}» añadida a la cola`, (song) => addToQueue([song])) },
@@ -171,6 +172,10 @@ export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
 
 /** Menú "…" del reproductor: añadir lo que suena a playlists y el temporizador de reposo. */
 export function openPlayerActions(source: MusicSource, song: Song) {
+  // Una canción de YouTube que aún no está en la biblioteca: lo mismo, salvo recortar (necesita el archivo) e ir al
+  // álbum; añadirla a una playlist la descarga primero, e «Ir al artista» abre su página de YouTube.
+  const videoId = youtubeVideoId(song.id);
+  const result = videoId ? youtubeResultOf(song, videoId) : null;
   const timer = getSleepTimer();
   const active = isSleepTimerActive(timer);
   const remaining = timer.endOfTrack ? 'al terminar la canción' : timer.endsAt ? `en ${Math.max(1, Math.round((timer.endsAt - Date.now()) / 60_000))} min` : '';
@@ -180,14 +185,29 @@ export function openPlayerActions(source: MusicSource, song: Song) {
     subtitle: [artistName(song.artist), albumName(song.album)].filter(Boolean).join(' · '),
     coverArt: song.coverArt,
     options: [
-      { label: 'Añadir a una playlist…', icon: 'add-circle-outline', onPress: () => showSheet({ kind: 'playlistPicker', songs: [song] }) },
+      result
+        ? {
+            label: 'Añadir a una playlist…',
+            icon: 'add-circle-outline',
+            onPress: () => showSheet({ kind: 'playlistPicker', songs: [], pending: { title: result.title, resolve: async () => [await ensureInLibrary(source, result)] } }),
+          }
+        : { label: 'Añadir a una playlist…', icon: 'add-circle-outline', onPress: () => showSheet({ kind: 'playlistPicker', songs: [song] }) },
+      ...(result?.artist
+        ? [
+            {
+              label: 'Ir al artista',
+              icon: 'mic-outline' as const,
+              onPress: leavePlayer(() => router.push({ pathname: '/youtube-artist/[id]', params: { id: '_', name: result.artist!.split(',')[0].trim() } })),
+            },
+          ]
+        : []),
       ...(song.artistId
         ? [{ label: 'Ir al artista', icon: 'mic-outline' as const, onPress: leavePlayer(() => router.push({ pathname: '/biblioteca/artista/[id]', params: { id: song.artistId! } })) }]
         : []),
       ...(song.albumId && albumName(song.album)
         ? [{ label: 'Ir al álbum', icon: 'disc-outline' as const, onPress: leavePlayer(() => router.push({ pathname: '/biblioteca/album/[id]', params: { id: song.albumId! } })) }]
         : []),
-      ...(source.capabilities.trim ? [{ label: 'Recortar…', icon: 'cut-outline' as const, onPress: () => (closeSheet(), openTrimmer(song)) }] : []),
+      ...(source.capabilities.trim && !result ? [{ label: 'Recortar…', icon: 'cut-outline' as const, onPress: () => (closeSheet(), openTrimmer(song)) }] : []),
       {
         label: `Velocidad y tono: ${tuningLabel(getTuning(song.id))}`,
         icon: isNormal(getTuning(song.id)) ? 'speedometer-outline' : 'speedometer',

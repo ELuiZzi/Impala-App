@@ -2,6 +2,8 @@ package expo.modules.impalaplayer
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
@@ -74,6 +76,13 @@ internal class PlaybackTuning(context: Context) : SharedPreferences.OnSharedPref
   private val prefs = context.getSharedPreferences(CrossfadeController.PREFS, Context.MODE_PRIVATE)
   private val listeners = mutableMapOf<ExoPlayer, Player.Listener>()
   private val reverbs = mutableMapOf<ExoPlayer, ReverbAudioProcessor>()
+  private val handler = Handler(Looper.getMainLooper())
+
+  /** Entrada suave en curso: de lo normal a [target] en EASE_MS de reproducción (en pausa no avanza). */
+  private class Ease(val songId: String, var target: Tuning, val tick: Runnable) {
+    var elapsedMs = 0L
+  }
+  private val eases = mutableMapOf<ExoPlayer, Ease>()
 
   init {
     prefs.registerOnSharedPreferenceChangeListener(this)
@@ -91,6 +100,7 @@ internal class PlaybackTuning(context: Context) : SharedPreferences.OnSharedPref
 
   /** Llamar antes de liberar el reproductor. */
   fun detach(player: ExoPlayer) {
+    cancelEase(player)
     listeners.remove(player)?.let { player.removeListener(it) }
     reverbs.remove(player)?.amount = 0f
   }
@@ -107,14 +117,71 @@ internal class PlaybackTuning(context: Context) : SharedPreferences.OnSharedPref
   }
 
   private fun apply(player: ExoPlayer) {
-    val t = tuningFor(player.currentMediaItem)
-    val params = PlaybackParameters(t.speed, t.pitch)
-    val currentParams = player.playbackParameters
-    if (abs(currentParams.speed - params.speed) > 1e-4f || abs(currentParams.pitch - params.pitch) > 1e-4f) {
-      player.playbackParameters = params
-      Log.d(TAG, "velocidad ${t.speed}× tono ${t.pitch} (${t.semitones} st, vinilo ${t.vinyl}) reverb ${t.reverb} en ${player.currentMediaItem?.mediaId}")
+    val item = player.currentMediaItem
+    val t = tuningFor(item)
+    val id = item?.mediaId.orEmpty()
+    eases[player]?.let { ease ->
+      // Mientras entra suave, un cambio de ajustes solo cambia hacia dónde va; otra canción la corta.
+      if (ease.songId == id) return run { ease.target = t }
+      cancelEase(player)
     }
+    if (id.isNotEmpty() && easeRequestedFor(id) && t != Tuning()) return startEase(player, id, t)
+    setParams(player, t.speed, t.pitch)
     setReverb(player, t.reverb)
+  }
+
+  private fun setParams(player: ExoPlayer, speed: Float, pitch: Float) {
+    val currentParams = player.playbackParameters
+    if (abs(currentParams.speed - speed) > 1e-4f || abs(currentParams.pitch - pitch) > 1e-4f) {
+      player.playbackParameters = PlaybackParameters(speed, pitch)
+    }
+  }
+
+  /** La app pidió (easeInTuning) que esta canción entre suave: viene de la vista previa, que suena sin ajustes. */
+  private fun easeRequestedFor(songId: String): Boolean {
+    val raw = prefs.getString(KEY_EASE, null) ?: return false
+    val id = raw.substringBeforeLast('|')
+    val at = raw.substringAfterLast('|').toLongOrNull() ?: 0L
+    return id == songId && System.currentTimeMillis() - at < EASE_REQUEST_TTL_MS
+  }
+
+  private fun startEase(player: ExoPlayer, songId: String, target: Tuning) {
+    val ease = Ease(songId, target, object : Runnable {
+      override fun run() = stepEase(player)
+    })
+    eases[player] = ease
+    Log.d(TAG, "entrada suave hacia ${target.speed}× tono ${target.pitch} reverb ${target.reverb} en $songId")
+    setParams(player, 1f, 1f)
+    reverbs[player]?.let {
+      it.amount = 0f
+      it.keepTailOnFlush = true
+    }
+    // Ya está en eases: el aviso de este cambio no la vuelve a empezar.
+    prefs.edit().remove(KEY_EASE).apply()
+    handler.postDelayed(ease.tick, EASE_STEP_MS)
+  }
+
+  private fun stepEase(player: ExoPlayer) {
+    val ease = eases[player] ?: return
+    if (player.isPlaying) ease.elapsedMs += EASE_STEP_MS
+    val x = (ease.elapsedMs.toFloat() / EASE_MS).coerceIn(0f, 1f)
+    val f = x * x * (3 - 2 * x)
+    val t = ease.target
+    setParams(player, 1f + (t.speed - 1f) * f, 1f + (t.pitch - 1f) * f)
+    reverbs[player]?.amount = t.reverb / 100f * f
+    if (x >= 1f) {
+      eases.remove(player)
+      // El último cambio de velocidad se aplica en el hilo de audio un poco después: hasta entonces, la cola sigue.
+      reverbs[player]?.let { r -> handler.postDelayed({ if (eases[player] == null) r.keepTailOnFlush = false }, 1_000) }
+      apply(player)
+    } else {
+      handler.postDelayed(ease.tick, EASE_STEP_MS)
+    }
+  }
+
+  private fun cancelEase(player: ExoPlayer) {
+    reverbs[player]?.keepTailOnFlush = false
+    eases.remove(player)?.let { handler.removeCallbacks(it.tick) }
   }
 
   private fun setReverb(player: ExoPlayer, percent: Int) {
@@ -135,6 +202,12 @@ internal class PlaybackTuning(context: Context) : SharedPreferences.OnSharedPref
     const val KEY_GLOBAL = "tuning_global"
     /** Fuente de música actual (la fija la app): los ids de canción solo son únicos dentro de una fuente. */
     const val KEY_SCOPE = "tuning_scope"
+    /** "songId|ms": la próxima vez que esa canción empiece, sus ajustes entran poco a poco (lo escribe el módulo). */
+    const val KEY_EASE = "tuning_ease"
+    private const val EASE_REQUEST_TTL_MS = 30_000L
+    /** Lo que tarda en llegar a la velocidad elegida, contando solo el tiempo sonando. */
+    private const val EASE_MS = 3_000L
+    private const val EASE_STEP_MS = 250L
     private const val TAG = "ImpalaTuning"
 
     fun songKey(prefs: SharedPreferences, songId: String) = "tuning_song:${prefs.getString(KEY_SCOPE, "") ?: ""}|$songId"

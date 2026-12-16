@@ -37,6 +37,12 @@ internal class ReverbAudioProcessor : BaseAudioProcessor() {
   /** 0 = apagada, 1 = máxima. Lo cambia [PlaybackTuning] desde el hilo principal; se lee en el de audio. */
   @Volatile var amount = 0f
 
+  /**
+   * Cada cambio de velocidad vacía la cadena de audio (flush). Mientras [PlaybackTuning] sube la velocidad poco a poco
+   * (entrada suave), eso pasa varias veces por segundo: con esto la sala sigue sonando en vez de empezar de cero cada vez.
+   */
+  @Volatile var keepTailOnFlush = false
+
   private var dry = 1f
   private var wet = 0f
   private var feedback = Mix.FEEDBACK_MAX
@@ -61,6 +67,7 @@ internal class ReverbAudioProcessor : BaseAudioProcessor() {
   override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
     val format = inputAudioFormat
     if (format.sampleRate <= 0 || format.channelCount !in 1..2) return
+    if (keepTailOnFlush && combsL.isNotEmpty() && channels == format.channelCount && float == (format.encoding == C.ENCODING_PCM_FLOAT)) return
     channels = format.channelCount
     float = format.encoding == C.ENCODING_PCM_FLOAT
     val scale = format.sampleRate / 44100f

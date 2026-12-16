@@ -28,9 +28,9 @@ export function MissingAlbumTracks({ artist, album, songs }: { artist: string | 
   return (
     <View className="pt-6">
       <Text className="text-foreground text-xl font-bold px-5">Más de este álbum en YouTube</Text>
-      <Text className="text-muted text-sm px-5 mt-1 mb-2">Toca una canción para escucharla antes de descargarla.</Text>
+      <Text className="text-muted text-sm px-5 mt-1 mb-2">Toca una canción para escucharla; la flecha la descarga.</Text>
       {missing.map((t) => (
-        <ResultRow key={t.id} result={t} job={jobByVideo.get(t.id)} onDownload={() => startAlbum(detail, [t])} onCancel={(id) => cancel([id])} />
+        <ResultRow key={t.id} result={t} list={missing} job={jobByVideo.get(t.id)} onDownload={() => startAlbum(detail, [t])} onCancel={(id) => cancel([id])} />
       ))}
     </View>
   );

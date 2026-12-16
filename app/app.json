@@ -3,7 +3,7 @@
     "name": "Impala",
     "slug": "impala",
     "scheme": "impala",
-    "version": "1.7.2",
+    "version": "1.7.3",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -16,7 +16,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 14
+      "versionCode": 15
     },
     "plugins": [
       "expo-router",
@@ -49,14 +49,14 @@
           "android": {
             "fonts": [
               {
-                "fontFamily": "Montserrat",
+                "fontFamily": "League Spartan",
                 "fontDefinitions": [
                   {
-                    "path": "./node_modules/@expo-google-fonts/montserrat/500Medium/Montserrat_500Medium.ttf",
+                    "path": "./node_modules/@expo-google-fonts/league-spartan/500Medium/LeagueSpartan_500Medium.ttf",
                     "weight": 500
                   },
                   {
-                    "path": "./node_modules/@expo-google-fonts/montserrat/700Bold/Montserrat_700Bold.ttf",
+                    "path": "./node_modules/@expo-google-fonts/league-spartan/700Bold/LeagueSpartan_700Bold.ttf",
                     "weight": 700
                   }
                 ]

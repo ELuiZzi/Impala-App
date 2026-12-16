@@ -167,13 +167,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
-/// Al restaurar la ventana Windows no siempre avisa (sin foco no llega ni Resized ni Focused) y la página se quedaba
-/// oculta. Mientras está minimizada se mira cada medio segundo y se vuelve a mostrar en cuanto deja de estarlo.
 #[link(name = "user32")]
 unsafe extern "system" {
     fn IsIconic(hwnd: isize) -> i32;
 }
 
+/// Al restaurar la ventana Windows no siempre avisa (sin foco no llega ni Resized ni Focused) y la página se quedaba
+/// oculta. Mientras está minimizada se mira cada medio segundo y se vuelve a mostrar en cuanto deja de estarlo.
 fn watch_restore(window: Window, webview: tauri::WebviewWindow) {
     static WATCHING: AtomicBool = AtomicBool::new(false);
     if WATCHING.swap(true, Ordering::SeqCst) {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { httpError } from './auth.js';
 import { sanitizeFilename } from './filename.js';
 import { createInnertube } from './innertube.js';
+import { OpusUnsupported, webmToOggOpus } from './opus.js';
 import { md5File, storeUnique } from './store.js';
 import { createCache, createYtWorker } from './ytworker.js';
 
@@ -23,6 +24,11 @@ const MATCH_TIMEOUT_PER_QUERY_MS = 8_000;
 const MAX_DURATION_SEC = 2 * 60 * 60;
 const SEARCH_TIMEOUT_MS = 45_000;
 const DOWNLOAD_TIMEOUT_MS = 20 * 60_000;
+/** Descarga propia: tramos con el parámetro `range` (sin él, YouTube sirve a velocidad de reproducción). */
+const OWN_CHUNK_BYTES = 10 * 1024 * 1024;
+const OWN_REQUEST_TIMEOUT_MS = 60_000;
+/** Miniaturas para la carátula, de mejor a peor (maxres no existe en todos los videos). */
+const COVER_NAMES = ['maxresdefault', 'hq720', 'sddefault', 'hqdefault'];
 /** Trabajos terminados que se recuerdan para que la app vea el resultado. */
 // Las importaciones consultan sus descargas por id: hay que recordar al menos una playlist grande.
 const MAX_FINISHED_JOBS = 400;
@@ -80,6 +86,11 @@ export function createYoutube({
   fastPaceMs = FAST_PACE_MS,
   ytWorker = python ? createYtWorker({ python, script: YTMUSIC_SCRIPT, spawnImpl }) : null,
   innertube = undefined,
+  ffmpeg = 'ffmpeg',
+  /** false: siempre yt-dlp para descargar (sin el re-empaquetado propio de opus.js). */
+  ownDownloads = true,
+  /** Se llama con cada canción nueva guardada en la biblioteca (para pedirle a Navidrome que la indexe ya). */
+  onStored = null,
 }) {
   const jobs = new Map();
   // Vía rápida para descargas y vistas previas; null la desactiva (solo yt-dlp).
@@ -336,7 +347,8 @@ export function createYoutube({
    * álbum o de una playlist importada) esos datos sustituyen a los de YouTube en los tags, para que
    * Navidrome agrupe todas las pistas en el mismo álbum.
    */
-  function enqueue(id, hint = {}) {
+  /** creds: { u, t, s } de quien la pide (Subsonic), para pedirle a Navidrome que la indexe al terminar. */
+  function enqueue(id, hint = {}, creds = null) {
     if (!VIDEO_ID.test(String(id ?? ''))) throw httpError(400, 'Identificador de video inválido');
     const active = [...jobs.values()].find((j) => j.videoId === id && isActive(j));
     if (active) return publicJob(active);
@@ -355,6 +367,7 @@ export function createYoutube({
       status: 'queued',
       progress: 0,
       createdAt: Date.now(),
+      creds,
     };
     jobs.set(job.id, job);
     // Una canción pedida a mano pasa delante de las tandas (álbumes, playlists importadas).
@@ -459,7 +472,18 @@ export function createYoutube({
       if (fast) {
         try {
           const info = await fast.info(job.videoId);
-          ({ file, tags } = await fetchAudio(job, info, workDir));
+          // Primero el camino propio (sin yt-dlp ni ffmpeg para el audio); si no aplica, yt-dlp con estos datos.
+          if (ownDownloads) {
+            try {
+              ({ file, tags } = await ownAudio(job, info, workDir));
+            } catch (err) {
+              if (job.cancelled) throw httpError(499, 'Descarga cancelada');
+              if (err.status === 422) throw err;
+              console.warn(`youtube ${job.videoId}: descarga propia no aplicable (${err.message}); se usa yt-dlp`);
+              job.progress = 0;
+            }
+          }
+          if (!file) ({ file, tags } = await fetchAudio(job, info, workDir));
           job.fast = true;
         } catch (err) {
           if (job.cancelled) throw httpError(499, 'Descarga cancelada');
@@ -484,22 +508,17 @@ export function createYoutube({
       const stored = await storeUnique(file, destDir, name, { size, md5 });
       const relative = path.posix.join(uploadSubdir, stored.fileName);
       rememberDownload(job.videoId, relative);
+      if (!stored.duplicate) Promise.resolve().then(() => onStored?.(job)).catch(() => {});
       return { file: relative, duplicate: stored.duplicate, size };
     } finally {
       await fs.rm(workDir, { recursive: true, force: true });
     }
   }
 
-  /** Tags del trabajo + descarga del mejor audio (sin recodificar) con tags y carátula cuadrada. */
-  async function fetchAudio(job, info, workDir) {
+  /** Comprueba que se pueda descargar y fija los tags del trabajo (los de YouTube o los del álbum que pidió la app). */
+  function prepareTags(job, info) {
     if (info.live_status === 'is_live' || info.live_status === 'is_upcoming') throw httpError(422, 'No se pueden descargar transmisiones en vivo');
     if (info.duration > MAX_DURATION_SEC) throw httpError(422, 'El video dura más de 2 horas');
-    await fs.rm(path.join(workDir, 'out'), { recursive: true, force: true });
-    const outDir = path.join(workDir, 'out');
-    await fs.mkdir(outDir, { recursive: true });
-    const infoFile = path.join(workDir, 'info.json');
-
-    // --embed-metadata toma title/artist/album de estos campos; la descripción no va a los tags.
     const tags = tagsFor(info);
     const override = job.tags;
     if (override) {
@@ -509,6 +528,119 @@ export function createYoutube({
     }
     job.title = tags.title;
     job.artist = tags.artist;
+    return tags;
+  }
+
+  /**
+   * Descarga propia (opus.js): el Opus de YouTube por tramos, re-empaquetado a .opus con tags y carátula, sin
+   * yt-dlp. La carátula se recorta a cuadrado con ffmpeg (solo la imagen). Lanza si algo no encaja y quien llama
+   * usa yt-dlp.
+   */
+  async function ownAudio(job, info, workDir) {
+    const tags = prepareTags(job, info);
+    const format = info.formats
+      .filter((f) => f.ext === 'webm' && String(f.acodec).startsWith('opus') && f.url)
+      .sort((a, b) => (b.abr ?? 0) - (a.abr ?? 0))[0];
+    if (!format) throw new OpusUnsupported('sin audio Opus');
+    const coverTask = ownCover(job.videoId).catch((err) => {
+      console.warn(`youtube ${job.videoId}: sin carátula (${err.message})`);
+      return null;
+    });
+    const webm = await fetchRanges(job, format);
+    const override = job.tags;
+    const year = override?.year ?? info.release_year ?? (info.upload_date ? Number(String(info.upload_date).slice(0, 4)) : null);
+    const cover = await coverTask;
+    const { data } = webmToOggOpus(webm, {
+      tags: {
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        albumArtist: override ? (override.albumArtist ?? tags.artist) : null,
+        track: override?.trackNumber ?? null,
+        date: year ? String(year) : null,
+        comment: info.webpage_url ?? `https://www.youtube.com/watch?v=${job.videoId}`,
+      },
+      cover,
+    });
+    if (job.cancelled) throw httpError(499, 'Descarga cancelada');
+    const file = path.join(workDir, 'audio.opus');
+    await fs.writeFile(file, data);
+    return { file, tags };
+  }
+
+  /** El archivo de audio entero, por tramos de 10 MB (como yt-dlp), con progreso y cancelable. */
+  async function fetchRanges(job, format) {
+    const total = Number(new URL(format.url).searchParams.get('clen')) || Number(format.filesize) || 0;
+    if (!total) throw new OpusUnsupported('sin tamaño del archivo');
+    const parts = [];
+    for (let pos = 0; pos < total; ) {
+      if (job.cancelled) throw httpError(499, 'Descarga cancelada');
+      const end = Math.min(pos + OWN_CHUNK_BYTES, total) - 1;
+      const res = await fetchImpl(`${format.url}&range=${pos}-${end}`, {
+        headers: format.http_headers ?? {},
+        signal: AbortSignal.timeout(OWN_REQUEST_TIMEOUT_MS),
+      });
+      if (!res.ok) throw new Error(`YouTube respondió HTTP ${res.status}`);
+      const chunk = Buffer.from(await res.arrayBuffer());
+      if (chunk.length === 0) throw new Error('YouTube cortó la descarga');
+      parts.push(chunk);
+      pos += chunk.length;
+      job.progress = Math.min(0.99, pos / total);
+    }
+    return Buffer.concat(parts);
+  }
+
+  /** La mejor miniatura del video, recortada al centro en cuadrado (JPEG). */
+  async function ownCover(videoId) {
+    for (const name of COVER_NAMES) {
+      const res = await fetchImpl(`https://i.ytimg.com/vi/${videoId}/${name}.jpg`, { signal: AbortSignal.timeout(OWN_REQUEST_TIMEOUT_MS) }).catch(() => null);
+      if (!res?.ok) continue;
+      const image = Buffer.from(await res.arrayBuffer());
+      if (image.length < 2000) continue; // marcador gris de "no hay miniatura"
+      const data = await runBinary(ffmpeg, [
+        '-v', 'error', '-i', 'pipe:0',
+        '-vf', "crop='if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'",
+        '-c:v', 'mjpeg', '-qmin', '1', '-qscale:v', '1', '-frames:v', '1', '-f', 'image2', 'pipe:1',
+      ], image);
+      return { data, mime: 'image/jpeg' };
+    }
+    throw new Error('ninguna miniatura disponible');
+  }
+
+  /** Un proceso con entrada y salida binarias (ffmpeg con tuberías). */
+  function runBinary(cmd, args, input, timeoutMs = 30_000) {
+    return new Promise((resolve, reject) => {
+      const child = spawnImpl(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+      const out = [];
+      let stderr = '';
+      const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+      child.stdout.on('data', (c) => out.push(Buffer.from(c)));
+      child.stderr.on('data', (c) => (stderr = (stderr + c).slice(-2000)));
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const data = Buffer.concat(out);
+        if (code === 0 && data.length > 0) resolve(data);
+        else reject(new Error(`${path.basename(cmd)}: ${stderr.trim().split('\n').pop() || `código ${code}`}`));
+      });
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    });
+  }
+
+  /** Tags del trabajo + descarga del mejor audio (sin recodificar) con tags y carátula cuadrada. */
+  async function fetchAudio(job, info, workDir) {
+    await fs.rm(path.join(workDir, 'out'), { recursive: true, force: true });
+    const outDir = path.join(workDir, 'out');
+    await fs.mkdir(outDir, { recursive: true });
+    const infoFile = path.join(workDir, 'info.json');
+
+    // --embed-metadata toma title/artist/album de estos campos; la descripción no va a los tags.
+    const tags = prepareTags(job, info);
+    const override = job.tags;
     Object.assign(info, { track: tags.title, artist: tags.artist, artists: [tags.artist], album: tags.album, description: null });
     // Sin fecha de subida (pistas de YouTube Music por InnerTube): el año del ℗. Va en meta_date (el tag
     // tal cual): yt-dlp exige que upload_date sea AAAAMMDD y con "1987" termina con error.

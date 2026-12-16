@@ -23,8 +23,8 @@ import { isDownloaded, localCoverUri, useOffline } from '@/offline/store';
 import { describeGymRamp, stopGymRamp, useGymRamp } from '@/player/gym';
 import { isSleepTimerActive, useSleepRemaining, useSleepTimer } from '@/player/sleep';
 import { isNormal, tuningLabel, useTuning } from '@/player/tuning';
-import { downloadYoutubeSong, youtubeVideoId } from '@/player/youtubeSong';
-import { currentSong, cycleRepeat, hasNextTrack, isEpisodeId, isExternalId, next, playerState, previous, previousTrack, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
+import { downloadYoutubeSong, favoriteYoutubeSong, youtubeVideoId } from '@/player/youtubeSong';
+import { currentSong, cycleRepeat, hasNextTrack, isEpisodeId, isExternalId, isYoutubeId, next, playerState, previous, previousTrack, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
 import { markGestureHintSeen, setPlayerControls, shouldShowGestureHint, usePlayerControls } from '@/player/controls';
 import { FeedFeedback, useFeedGestures } from '@/components/player/useFeedGestures';
 import { GestureHint } from '@/components/player/GestureHint';
@@ -189,7 +189,9 @@ export default function ReproduciendoScreen() {
     },
     extra: gestureMode ? [artDismissPan] : [],
     onDoubleTap: () => {
-      if (song && !favorite && !isExternalId(song.id)) setFavorite(source, song, true).catch(() => {});
+      const videoId = youtubeVideoId(song?.id);
+      if (song && videoId) favoriteYoutubeSong(source, song, videoId);
+      else if (song && !favorite && !isExternalId(song.id)) setFavorite(source, song, true).catch(() => {});
     },
     onLongPress: openModes,
   });
@@ -221,7 +223,8 @@ export default function ReproduciendoScreen() {
   // Episodios y canciones de YouTube que no están en la biblioteca: sin favorita, menú ni letra de la fuente.
   const external = isExternalId(song.id);
   const youtubeId = youtubeVideoId(song.id);
-  const lyricsOn = source.capabilities.lyrics && !external;
+  // Las canciones de YouTube (`yt:`) también: su letra sale de LRCLIB. Los episodios no tienen.
+  const lyricsOn = isYoutubeId(song.id) || (source.capabilities.lyrics && !external);
   const jump = (deltaMs: number) => seekTo(Math.max(0, Math.min(playerState().positionMs + deltaMs, (durationMs || Infinity) - 1000)));
   // La carátula pequeña basta para sacar sus colores; si está descargada, la del teléfono.
   const artworkUrl = (downloaded ? localCoverUri(song.coverArt) : null) ?? source.coverUrl(song.coverArt, 200);
@@ -229,6 +232,31 @@ export default function ReproduciendoScreen() {
   const lyricsView = <LyricsView song={song} onSeek={seekTo} scrollGesture={lyricsScroll} scrollY={lyricsScrollY} />;
 
   // Título, progreso, controles y botones de abajo: iguales en el teléfono y en el PC.
+  // Temporizadores, letra y cola. En la letra a pantalla completa (teléfono) va abajo en el mismo sitio, para no
+  // tener que buscar el botón de la letra en otra parte.
+  const bottomRow = (
+    <View className="flex-row items-center justify-center gap-6 px-2">
+      <SleepIndicator song={song} />
+      <TuningIndicator song={song} />
+      <GymIndicator />
+      {/* En el PC la letra está siempre a la derecha: no hace falta el botón. */}
+      {lyricsOn && !desktop && <LyricsButton mode={lyricsMode} onPress={cycleLyrics} />}
+      {desktop && lyricsOn && (
+        <Pressable
+          onPress={() => setLyricsMode('full')}
+          hitSlop={12}
+          className="active:opacity-50"
+          accessibilityLabel="Letra a pantalla completa"
+        >
+          <Ionicons name="expand" size={21} color="rgba(255,255,255,0.6)" />
+        </Pressable>
+      )}
+      <Pressable onPress={() => router.push('/cola')} hitSlop={12} className="active:opacity-50" accessibilityLabel="A continuación">
+        <Ionicons name="list" size={22} color="rgba(255,255,255,0.6)" />
+      </Pressable>
+    </View>
+  );
+
   const controls = (
     <>
       <View className="flex-row items-center mb-5">
@@ -246,10 +274,11 @@ export default function ReproduciendoScreen() {
             <Ionicons name="arrow-down-circle-outline" size={21} color="white" />
           </Pressable>
         )}
-        {!external && (
+        {/* Canciones de YouTube también (salvo episodios): la estrella la descarga y la marca. */}
+        {(!external || youtubeId) && (
           <>
             <Pressable
-              onPress={() => toggleFavorite(source, song).catch(() => {})}
+              onPress={() => (youtubeId ? favoriteYoutubeSong(source, song, youtubeId) : toggleFavorite(source, song).catch(() => {}))}
               hitSlop={12}
               className="ml-3 w-9 h-9 rounded-full bg-white/15 items-center justify-center active:opacity-50"
               accessibilityLabel={favorite ? 'Quitar de favoritas' : 'Marcar como favorita'}
@@ -330,26 +359,7 @@ export default function ReproduciendoScreen() {
       </View>
       </>)}
 
-      <View className="flex-row items-center justify-center gap-6 px-2">
-        <SleepIndicator song={song} />
-        <TuningIndicator song={song} />
-        <GymIndicator />
-        {/* En el PC la letra está siempre a la derecha: no hace falta el botón. */}
-        {lyricsOn && !desktop && <LyricsButton mode={lyricsMode} onPress={cycleLyrics} />}
-        {desktop && lyricsOn && (
-          <Pressable
-            onPress={() => setLyricsMode('full')}
-            hitSlop={12}
-            className="active:opacity-50"
-            accessibilityLabel="Letra a pantalla completa"
-          >
-            <Ionicons name="expand" size={21} color="rgba(255,255,255,0.6)" />
-          </Pressable>
-        )}
-        <Pressable onPress={() => router.push('/cola')} hitSlop={12} className="active:opacity-50" accessibilityLabel="A continuación">
-          <Ionicons name="list" size={22} color="rgba(255,255,255,0.6)" />
-        </Pressable>
-      </View>
+      {bottomRow}
     </>
   );
 
@@ -412,7 +422,6 @@ export default function ReproduciendoScreen() {
                   <Ionicons name={wantsToPlay ? 'pause' : 'play'} size={20} color="white" />
                 )}
               </Pressable>
-              {!desktop && <LyricsButton mode="full" onPress={cycleLyrics} />}
               <Pressable
                 onPress={() => setLyricsMode('inline')}
                 hitSlop={10}
@@ -423,6 +432,12 @@ export default function ReproduciendoScreen() {
               </Pressable>
             </View>
             <View className="flex-1 mt-2">{lyricsView}</View>
+            {!desktop && (
+              // Misma altura que en el reproductor: abajo queda a max(inset, 16) + 20 del borde.
+              <View style={{ paddingBottom: Math.max(insets.bottom, 16) + 20 - insets.bottom }} className="pt-3">
+                {bottomRow}
+              </View>
+            )}
           </View>
         ) : (
           <View style={{ paddingTop: insets.top + 6, paddingBottom: Math.max(insets.bottom, 16) + 20 }} className="flex-1 px-8">

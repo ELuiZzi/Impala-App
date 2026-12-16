@@ -1,5 +1,5 @@
-//! Archivos grandes (Fase 4 de la versión de PC): servir audio y carátulas guardados al WebView, descargar
-//! (canciones sin conexión) y subir al servidor (Importar). Todo en Rust: por IPC solo viajan rutas y progreso.
+//! Archivos grandes (Fase 4 de la versiÃ³n de PC): servir audio y carÃ¡tulas guardados al WebView, descargar
+//! (canciones sin conexiÃ³n) y subir al servidor (Importar). Todo en Rust: por IPC solo viajan rutas y progreso.
 
 use futures_util::StreamExt;
 use md5::{Digest, Md5};
@@ -17,12 +17,12 @@ use tokio::io::AsyncWriteExt;
 
 use crate::storage::resolve;
 
-/// Audio que acepta el microservicio de ingestión (las mismas que app/src/upload/store.ts).
+/// Audio que acepta el microservicio de ingestiÃ³n (las mismas que app/src/upload/store.ts).
 const AUDIO_EXTENSIONS: [&str; 14] = ["flac", "mp3", "opus", "ogg", "oga", "m4a", "aac", "wav", "aif", "aiff", "wma", "ape", "wv", "dsf"];
-/// Respuesta máxima a una petición de rango abierta («bytes=N-»): el <audio> pide el resto en otra.
+/// Respuesta mÃ¡xima a una peticiÃ³n de rango abierta (Â«bytes=N-Â»): el <audio> pide el resto en otra.
 const MAX_CHUNK: u64 = 2 * 1024 * 1024;
 
-/// Tipo MIME por extensión (en minúsculas, sin punto).
+/// Tipo MIME por extensiÃ³n (en minÃºsculas, sin punto).
 pub fn mime_for(ext: &str) -> &'static str {
     match ext {
         "flac" => "audio/flac",
@@ -46,7 +46,7 @@ fn mime(path: &Path) -> &'static str {
 
 // --- Protocolo impala:// (en Windows, http://impala.localhost/...) ------------------------------
 
-/// Sirve los archivos de la app al WebView con soporte de rangos (para buscar dentro de una canción) y
+/// Sirve los archivos de la app al WebView con soporte de rangos (para buscar dentro de una canciÃ³n) y
 /// CORS abierto: el reproductor pasa el audio por Web Audio, que deja en silencio lo que no lo tenga.
 pub fn protocol(ctx: UriSchemeContext<'_, tauri::Wry>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
@@ -54,10 +54,10 @@ pub fn protocol(ctx: UriSchemeContext<'_, tauri::Wry>, request: Request<Vec<u8>>
         let path = percent_decode(request.uri().path());
         let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
         let response = if let Some(id) = path.strip_prefix("/local/") {
-            // Música del equipo (library.rs): solo de las carpetas elegidas.
+            // MÃºsica del equipo (library.rs): solo de las carpetas elegidas.
             match crate::library::audio_path(&app, id) {
                 Some(p) => serve(&p, range),
-                None => error(StatusCode::NOT_FOUND, "no está en las carpetas elegidas"),
+                None => error(StatusCode::NOT_FOUND, "no estÃ¡ en las carpetas elegidas"),
             }
         } else if let Some(album) = path.strip_prefix("/local-cover/") {
             match crate::library::album_cover(&app, album) {
@@ -68,15 +68,15 @@ pub fn protocol(ctx: UriSchemeContext<'_, tauri::Wry>, request: Request<Vec<u8>>
                     .header(header::CACHE_CONTROL, "max-age=3600")
                     .body(bytes)
                     .unwrap(),
-                None => error(StatusCode::NOT_FOUND, "sin carátula"),
+                None => error(StatusCode::NOT_FOUND, "sin carÃ¡tula"),
             }
         } else if path == "/remote" {
             // Audio de otro sitio (episodios de YouTube y podcasts): el motor de audio usa Web Audio, que exige CORS,
-            // y esos servidores no lo dan («formato no compatible»). Se pide desde Rust y se entrega con CORS.
+            // y esos servidores no lo dan (Â«formato no compatibleÂ»). Se pide desde Rust y se entrega con CORS.
             let url = request.uri().query().and_then(|q| q.strip_prefix("u=")).map(percent_decode);
             match url {
                 Some(u) if u.starts_with("https://") || u.starts_with("http://") => remote(&u, range),
-                _ => error(StatusCode::BAD_REQUEST, "falta la dirección"),
+                _ => error(StatusCode::BAD_REQUEST, "falta la direcciÃ³n"),
             }
         } else {
             match resolve(&app, &format!("http://impala.localhost{path}")) {
@@ -114,28 +114,46 @@ fn error(status: StatusCode, message: &str) -> Response<Vec<u8>> {
         .unwrap()
 }
 
-/** Trozo que se pide de un audio remoto cuando el reproductor pide «desde aquí hasta el final». */
+/** Bloque en que se pide (y se guarda) un audio remoto. */
 const REMOTE_CHUNK: u64 = 1024 * 1024;
+/** Bloques guardados en memoria (~48 MB): lo que bajÃ³ la vista previa lo reutiliza el reproductor grande. */
+const REMOTE_CACHE_BLOCKS: usize = 48;
 
 fn remote_client() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    // Uno solo para todo: reutiliza la conexión entre trozos (cada uno sería, si no, otro TLS).
+    // Uno solo para todo: reutiliza la conexiÃ³n entre trozos (cada uno serÃ­a, si no, otro TLS).
     CLIENT.get_or_init(|| reqwest::Client::builder().user_agent("Mozilla/5.0 Impala").build().expect("cliente http"))
 }
 
-/**
- * Un tramo de un audio remoto. Un rango abierto («bytes=N-») se convierte en uno de REMOTE_CHUNK: el reproductor pide
- * el siguiente al llegar al final, y así ni se espera a descargar un episodio de 100 MB ni se guarda entero en memoria.
- */
-fn remote(url: &str, range: Option<&str>) -> Response<Vec<u8>> {
-    let (start, end) = range
-        .and_then(|r| r.strip_prefix("bytes="))
-        .and_then(|r| {
-            let (a, b) = r.split_once('-')?;
-            Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()))
-        })
-        .unwrap_or((0, None));
-    let end = end.unwrap_or(start + REMOTE_CHUNK - 1).min(start + REMOTE_CHUNK * 4 - 1);
+/** Un bloque alineado de un audio remoto: sus bytes, el tipo y el tamaÃ±o total del archivo. */
+struct Block {
+    content_type: String,
+    total: u64,
+    bytes: Vec<u8>,
+}
+
+type BlockKey = (String, u64);
+
+fn remote_cache() -> &'static std::sync::Mutex<std::collections::VecDeque<(BlockKey, std::sync::Arc<Block>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<(BlockKey, std::sync::Arc<Block>)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/** El bloque `index` de `url`, de la memoria o pedido al servidor. Err con la respuesta tal cual si no admite rangos. */
+fn remote_block(url: &str, index: u64) -> Result<std::sync::Arc<Block>, Response<Vec<u8>>> {
+    let key = (url.to_string(), index);
+    if let Ok(mut cache) = remote_cache().lock() {
+        if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+            // El mÃ¡s usado, al final (se descartan los del principio).
+            let entry = cache.remove(pos).unwrap();
+            let block = entry.1.clone();
+            cache.push_back(entry);
+            return Ok(block);
+        }
+    }
+    let start = index * REMOTE_CHUNK;
+    let end = start + REMOTE_CHUNK - 1;
     let result = tauri::async_runtime::block_on(async {
         let res = remote_client()
             .get(url)
@@ -149,20 +167,71 @@ fn remote(url: &str, range: Option<&str>) -> Response<Vec<u8>> {
         let body = res.bytes().await.map_err(|e| e.to_string())?.to_vec();
         Ok::<_, String>((status, content_type, content_range, body))
     });
-    match result {
-        Ok((status, content_type, content_range, body)) => {
-            let mut builder = Response::builder()
-                .status(status)
-                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CONTENT_TYPE, content_type);
-            if let Some(cr) = content_range {
-                builder = builder.header(header::CONTENT_RANGE, cr);
-            }
-            builder.body(body).unwrap()
+    let (status, content_type, content_range, body) = match result {
+        Ok(r) => r,
+        Err(e) => return Err(error(StatusCode::BAD_GATEWAY, &e)),
+    };
+    // Â«bytes a-b/totalÂ»: sin Ã©l (200 entero, errorâ€¦) se entrega tal cual y no se guarda.
+    let total = content_range.as_deref().and_then(|cr| cr.rsplit('/').next()).and_then(|t| t.parse::<u64>().ok());
+    let Some(total) = total.filter(|_| status == 206) else {
+        let mut builder = Response::builder()
+            .status(status)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_TYPE, content_type);
+        if let Some(cr) = content_range {
+            builder = builder.header(header::CONTENT_RANGE, cr);
         }
-        Err(e) => error(StatusCode::BAD_GATEWAY, &e),
+        return Err(builder.body(body).unwrap());
+    };
+    let block = std::sync::Arc::new(Block { content_type, total, bytes: body });
+    if let Ok(mut cache) = remote_cache().lock() {
+        cache.push_back((key, block.clone()));
+        while cache.len() > REMOTE_CACHE_BLOCKS {
+            cache.pop_front();
+        }
     }
+    Ok(block)
+}
+
+/**
+ * Un tramo de un audio remoto, servido desde bloques de REMOTE_CHUNK alineados: un rango abierto (Â«bytes=N-Â») entrega
+ * hasta el final de su bloque y el reproductor pide el siguiente, asÃ­ ni se espera a descargar un episodio de 100 MB
+ * ni se guarda entero. Los bloques quedan en memoria: la vista previa y el reproductor grande comparten la descarga.
+ */
+fn remote(url: &str, range: Option<&str>) -> Response<Vec<u8>> {
+    let (start, end) = range
+        .and_then(|r| r.strip_prefix("bytes="))
+        .and_then(|r| {
+            let (a, b) = r.split_once('-')?;
+            Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()))
+        })
+        .unwrap_or((0, None));
+    let index = start / REMOTE_CHUNK;
+    let block = match remote_block(url, index) {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    let block_start = index * REMOTE_CHUNK;
+    if start >= block.total || start >= block_start + block.bytes.len() as u64 {
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::CONTENT_RANGE, format!("bytes */{}", block.total))
+            .body(Vec::new())
+            .unwrap();
+    }
+    let last = block_start + block.bytes.len() as u64 - 1;
+    let end = end.unwrap_or(last).min(last);
+    let body = block.bytes[(start - block_start) as usize..=(end - block_start) as usize].to_vec();
+    Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_TYPE, block.content_type.clone())
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{}", block.total))
+        .body(body)
+        .unwrap()
 }
 
 fn serve(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
@@ -173,7 +242,7 @@ fn serve(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_TYPE, mime(path));
 
-    // «bytes=inicio-[fin]»; sin rango (carátulas, JSON) va el archivo entero.
+    // Â«bytes=inicio-[fin]Â»; sin rango (carÃ¡tulas, JSON) va el archivo entero.
     let parsed = range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| {
         let (a, b) = r.split_once('-')?;
         let start: u64 = a.trim().parse().ok()?;
@@ -207,7 +276,7 @@ fn serve(path: &Path, range: Option<&str>) -> Response<Vec<u8>> {
         .unwrap()
 }
 
-// --- Descargas (canciones sin conexión) ---------------------------------------------------------
+// --- Descargas (canciones sin conexiÃ³n) ---------------------------------------------------------
 
 #[derive(Default)]
 pub struct Transfers(Mutex<HashMap<String, Arc<AtomicBool>>>);
@@ -235,7 +304,7 @@ fn client() -> Result<reqwest::Client, String> {
 }
 
 /// Descarga `url` en el archivo de la app `uri` (primero a un temporal: una descarga cortada no deja un archivo a
-/// medias). Devuelve el tamaño final. `fs_cancel(uri)` la corta.
+/// medias). Devuelve el tamaÃ±o final. `fs_cancel(uri)` la corta.
 #[tauri::command]
 pub async fn fs_download(app: AppHandle, transfers: State<'_, Transfers>, url: String, uri: String, on_progress: Channel<Progress>) -> Result<u64, String> {
     let path = resolve(&app, &uri)?;
@@ -251,7 +320,7 @@ async fn download(url: &str, path: &Path, cancelled: &AtomicBool, progress: &Cha
     }
     let response = client()?.get(url).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
-        return Err(format!("El servidor respondió HTTP {}", response.status().as_u16()));
+        return Err(format!("El servidor respondiÃ³ HTTP {}", response.status().as_u16()));
     }
     let total = response.content_length().unwrap_or(0);
     let mut tmp = path.as_os_str().to_owned();
@@ -330,10 +399,10 @@ fn collect(paths: Vec<PathBuf>) -> Vec<PickedFile> {
     out
 }
 
-/// Selector de Windows: archivos de audio o una carpeta. Vacío si se cancela.
+/// Selector de Windows: archivos de audio o una carpeta. VacÃ­o si se cancela.
 #[tauri::command]
 pub async fn pick_audio(app: AppHandle, folder: bool) -> Vec<PickedFile> {
-    let dialog = app.dialog().file().set_title(if folder { "Elegir carpeta con música" } else { "Elegir canciones" });
+    let dialog = app.dialog().file().set_title(if folder { "Elegir carpeta con mÃºsica" } else { "Elegir canciones" });
     let picked: Vec<PathBuf> = tauri::async_runtime::spawn_blocking(move || {
         if folder {
             dialog.blocking_pick_folder().and_then(|p| p.into_path().ok()).into_iter().collect()
@@ -366,7 +435,7 @@ pub struct UploadResult {
     md5: String,
 }
 
-/// Sube un archivo del PC al uploader del servidor (multipart, campo «file»), con progreso. El original no se toca.
+/// Sube un archivo del PC al uploader del servidor (multipart, campo Â«fileÂ»), con progreso. El original no se toca.
 #[tauri::command]
 pub async fn upload_file(transfers: State<'_, Transfers>, path: String, url: String, on_progress: Channel<Progress>) -> Result<UploadResult, String> {
     let cancelled = transfers.start(&path);

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
+import ImpalaPlayer from '../../modules/impala-player';
 import { ensureInLibrary, youtubePreviewSource } from '@/api/youtube';
 import type { YoutubeResult } from '@/api/ytmusic';
 import { showToast } from '@/components/Toast';
@@ -8,6 +9,7 @@ import { DEVICE } from '@/components/device';
 import { setFavorite } from '@/library/favorites';
 import { getPreview, startPreview, stopPreview, subscribePreview, togglePreviewPause } from '@/player/preview';
 import { playerState } from '@/player/store';
+import { playableUrl } from '@/platform/remoteAudio';
 import { maybeServerSession, type MusicSource, type Song } from '@/sources';
 import { CLIP_MS, findBestPart, syncedLyrics } from './bestPart';
 import { DiscoverEngine, type DiscoverTrack } from './engine';
@@ -140,12 +142,18 @@ const partOf = (t: DiscoverTrack) => {
 };
 const audioOf = (source: MusicSource, t: DiscoverTrack) => youtubePreviewSource(maybeServerSession(source), t.videoId);
 
-function prefetch(source: MusicSource, t: DiscoverTrack | undefined) {
+function prefetch(source: MusicSource, t: DiscoverTrack | undefined, audio = true) {
   if (!t) return;
-  void partOf(t);
-  // La URL queda en la caché de youtube.ts (10 min): al llegar a esta canción suena al instante.
-  audioOf(source, t)
-    .direct(false)
+  const part = partOf(t);
+  // La URL queda en la caché de youtube.ts (10 min) y, con `audio`, también unos segundos desde el coro (en la caché
+  // de la vista previa): al deslizar a esta canción suena al instante.
+  const url = audioOf(source, t).direct(false);
+  if (!audio) return void url.catch(() => {});
+  Promise.all([url, part])
+    .then(([u, startMs]) => {
+      // Mientras tanto se salió de Descubrir: no se gastan datos en algo que no va a sonar.
+      if (focused) return ImpalaPlayer.prefetchPreview(playableUrl(u), startMs);
+    })
     .catch(() => {});
 }
 
@@ -154,7 +162,8 @@ export async function warmUpDiscover(source: MusicSource) {
   const e = engineFor(source);
   if (state.items.length) return;
   await e.fill(10).catch(() => {});
-  prefetch(source, e.upcoming()[0]);
+  // Al abrir la app solo la URL y el coro: el audio, si de verdad se entra en Descubrir.
+  prefetch(source, e.upcoming()[0], false);
 }
 
 // --- Reproducción ---
@@ -218,8 +227,13 @@ async function playCurrent(resumeAtMs?: number) {
       void next({ silent: true });
     },
   });
-  prefetch(source, state.items[state.index + 1] ?? engine.engine.upcoming()[0]);
+  const upcoming = () => state.items[state.index + 1] ?? engine?.engine.upcoming()[0];
+  prefetch(source, upcoming(), false);
+  // El audio, un momento después: que la siguiente no le quite red a la que empieza a sonar.
+  setTimeout(() => currentTrack() === t && prefetch(source, upcoming()), PREFETCH_DELAY_MS);
 }
+
+const PREFETCH_DELAY_MS = 1500;
 
 /** Quita la actual (no pasa los filtros) y suena la siguiente, sin contarlo como «pasar». */
 async function dropCurrent() {

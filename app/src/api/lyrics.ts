@@ -1,19 +1,30 @@
 import { useQuery } from '@tanstack/react-query';
-import { sourceKey, useSource, type LyricLine } from '@/sources';
+import { fromLrclib } from '@/api/lrclib';
+import { isYoutubeId } from '@/player/store';
+import { sourceKey, useSource, type LyricLine, type Lyrics, type Song } from '@/sources';
 
 export type { LyricLine, Lyrics } from '@/sources';
 
-/** Letra de una canción de la biblioteca (la fuente la busca y, en el servidor, la guarda en caché). */
-export function useLyrics(songId: string | undefined, enabled: boolean) {
+/**
+ * La letra de una canción. Las de YouTube que aún no están en la biblioteca (`yt:…`, vista previa abierta en grande)
+ * no existen ni en el servidor ni en el teléfono: se buscan directamente en LRCLIB por título, artista y duración.
+ */
+export function useLyrics(song: Pick<Song, 'id' | 'title' | 'artist' | 'album' | 'duration'> | undefined, enabled: boolean) {
   const source = useSource();
+  const youtube = isYoutubeId(song?.id);
   return useQuery({
-    queryKey: sourceKey(source, 'lyrics', songId),
-    queryFn: () => source.lyrics(songId!),
-    enabled: enabled && source.capabilities.lyrics && !!songId,
+    queryKey: youtube ? ['lyrics', 'youtube', song?.id] : sourceKey(source, 'lyrics', song?.id),
+    queryFn: async (): Promise<Lyrics> => {
+      if (youtube) return (await fromLrclib(song!)) ?? NO_LYRICS;
+      return source.lyrics(song!.id);
+    },
+    enabled: enabled && !!song?.id && (youtube || source.capabilities.lyrics),
     staleTime: Infinity,
     retry: 1,
   });
 }
+
+const NO_LYRICS: Lyrics = { source: null, synced: false, lines: [] };
 
 /** Índice de la línea que suena en `positionMs` (−1 antes de la primera). */
 export function currentLine(lines: LyricLine[], positionMs: number): number {

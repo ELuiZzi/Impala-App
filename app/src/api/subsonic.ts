@@ -77,11 +77,35 @@ export function uploaderUrl(session: Session, path: string, params: Record<strin
 }
 
 /** Petición JSON al microservicio de ingestión; los errores llegan como { error }. */
-export async function request<T>(url: string, init?: RequestInit): Promise<T> {
+/**
+ * Lo que puede tardar una petición al servidor. Sin límite, una conexión que se queda colgada (Tailscale
+ * reconectando, cambio de wifi a datos) no termina nunca: la lista de descargas dejaba de actualizarse y parecía que
+ * las descargas se habían parado hasta cerrar la app.
+ */
+export const REQUEST_TIMEOUT_MS = 45_000;
+
+/** fetch con tiempo límite (y respetando la señal de quien llama, si la hay). */
+export async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const outer = init.signal;
+  const forward = () => controller.abort();
+  if (outer?.aborted) controller.abort();
+  else outer?.addEventListener('abort', forward);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', forward);
+  }
+}
+
+export async function request<T>(url: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, init);
-  } catch {
+    res = await fetchWithTimeout(url, init, timeoutMs);
+  } catch (err) {
+    if (init?.signal?.aborted) throw err;
     throw new Error('No se pudo conectar con el servidor');
   }
   const body = await res.json().catch(() => null);

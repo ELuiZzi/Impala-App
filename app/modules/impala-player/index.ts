@@ -142,6 +142,16 @@ declare class ImpalaPlayerModule extends NativeModule<Events> {
   setPreviewPlaying(playing: boolean): Promise<void>;
   seekPreview(positionMs: number): Promise<void>;
   stopPreview(): Promise<void>;
+  /**
+   * Baja por adelantado unos segundos de `url` desde `positionMs` (Descubrir: el coro de la siguiente canción), a la
+   * misma caché que lee la vista previa: al llegar a ella suena al instante. Sin sonido ni reproductor visible.
+   */
+  prefetchPreview(url: string, positionMs: number): Promise<void>;
+  /**
+   * La próxima vez que `songId` empiece en el reproductor principal, su velocidad, tono y reverberación entran poco a
+   * poco desde lo normal (viene de la vista previa, que suena sin ajustes) en vez de saltar de golpe.
+   */
+  easeInTuning(songId: string): Promise<void>;
   getState(): Promise<StateEvent>;
   getQueue(): Promise<Omit<NativeTrack, 'url'>[]>;
   /** Síncrono: estado de la red activa (a través de la VPN de Tailscale). */

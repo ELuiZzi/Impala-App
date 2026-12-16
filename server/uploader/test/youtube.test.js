@@ -6,6 +6,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { after, before, test } from 'node:test';
 import { createYoutube, tagsFor } from '../src/youtube.js';
+import { buildWebm } from './helpers/webm.js';
 
 let root;
 let botFailures = 0;
@@ -439,6 +440,57 @@ test('vía rápida: los datos por InnerTube y yt-dlp solo descarga (sin --dump-s
   assert.ok(ytdlp[0].includes('--load-info-json'));
   assert.equal(lastInfo.album, 'Currents');
   assert.equal(lastInfo.meta_date, '2015', 'sin fecha de subida se usa el año del ℗');
+});
+
+test('descarga propia: Opus de YouTube a .opus con tags y carátula, sin yt-dlp, y avisa para indexar', async () => {
+  const webm = buildWebm(Array.from({ length: 50 }, (_, i) => Buffer.from([0xf8, i, i, i])));
+  const fetched = [];
+  const fetchImpl = async (url) => {
+    fetched.push(url);
+    if (url.includes('i.ytimg.com')) return new Response(Buffer.alloc(5000, 1), { status: 200 });
+    const [a, b] = /range=(\d+)-(\d+)/.exec(url).slice(1).map(Number);
+    return new Response(webm.subarray(a, b + 1), { status: 206 });
+  };
+  const spawnImpl = (cmd, args) => {
+    if (cmd !== 'ffmpeg') return fakeSpawn(cmd, args);
+    calls.push(['ffmpeg', ...args]);
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => {};
+    child.stdin.resume();
+    child.stdin.on('end', () => setImmediate(() => {
+      child.stdout.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+      child.stderr.end();
+      child.emit('close', 0, null);
+    }));
+    return child;
+  };
+  const innertube = {
+    info: async (id) => ({
+      id, title: 'Eventually', channel: 'Tame Impala - Topic', duration: 468, live_status: 'not_live', track: 'Eventually', artists: ['Tame Impala'], album: 'Currents', release_year: 2015,
+      formats: [
+        { ext: 'm4a', acodec: 'mp4a.40.2', abr: 129, url: 'https://googlevideo.example/m4a?clen=10' },
+        { ext: 'webm', acodec: 'opus', abr: 130, url: `https://googlevideo.example/opus?clen=${webm.length}`, http_headers: { 'User-Agent': 'yt' } },
+      ],
+    }),
+  };
+  const stored = [];
+  const yt = youtube({ innertube, fetchImpl, spawnImpl, onStored: (job) => stored.push(job.videoId) });
+  const before = calls.length;
+  const job = await waitFor(yt, yt.enqueue('owndownload', {}, { u: 'a', t: 'b', s: 'c' }).id);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.file, 'Todo/Tame Impala - Eventually.opus');
+  const data = await fs.readFile(path.join(destDir, 'Tame Impala - Eventually.opus'));
+  assert.equal(data.toString('latin1', 0, 4), 'OggS');
+  const text = data.toString('utf8');
+  for (const t of ['TITLE=Eventually', 'ARTIST=Tame Impala', 'ALBUM=Currents', 'DATE=2015', 'METADATA_BLOCK_PICTURE=']) assert.ok(text.includes(t), t);
+  const spawned = calls.slice(before).filter((a) => a[0] !== '-I');
+  assert.ok(spawned.every((a) => a[0] === 'ffmpeg'), 'yt-dlp no se lanzó');
+  assert.ok(fetched.some((u) => u.includes('/opus?') && u.includes('range=0-')), 'se pidió el Opus por tramos');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(stored, ['owndownload']);
 });
 
 test('vía rápida: si InnerTube falla se usa la extracción completa de yt-dlp', async () => {

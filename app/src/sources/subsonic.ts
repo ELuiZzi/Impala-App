@@ -1,6 +1,9 @@
 import { api, buildUrl, coverArtUrl, request, streamUrl, uploaderUrl, type Session } from '@/api/subsonic';
 import type { Lyrics, MusicSource, Playlist, Range, SourceCapabilities, StreamQuality, TrimInfo } from './types';
 
+/** Recortar o restaurar: ffmpeg en el servidor puede tardar con archivos largos. */
+const LONG_REQUEST_MS = 5 * 60_000;
+
 /** El servidor propio tiene el microservicio de ingestión (yt-dlp, ffmpeg, LRCLIB): sabe hacerlo todo. */
 const CAPABILITIES: SourceCapabilities = {
   upload: true,
@@ -83,8 +86,8 @@ export class SubsonicSource implements MusicSource {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ keep }),
-    });
-  restore = (songId: string) => request<{ duration: number }>(uploaderUrl(this.session, songPath(songId, 'restore')), { method: 'POST' });
+    }, LONG_REQUEST_MS);
+  restore = (songId: string) => request<{ duration: number }>(uploaderUrl(this.session, songPath(songId, 'restore')), { method: 'POST' }, LONG_REQUEST_MS);
 }
 
 /**

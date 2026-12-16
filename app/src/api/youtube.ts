@@ -5,7 +5,7 @@ import { serverSession, sourceKey, useMaybeServerSession, useSource, type MusicS
 import { SubsonicSource } from '@/sources/subsonic';
 import { audioStream, resetVisitor, setAudioClient, warmUp, type InnertubeClient } from './innertube';
 import { invalidateLibrary, queryClient } from './queryClient';
-import { request, uploaderUrl, type Session } from './subsonic';
+import { fetchWithTimeout, request, uploaderUrl, type Session } from './subsonic';
 import { cancelLocal, enqueueLocal, useLocalYoutubeJobs, waitForLocalJob, type LocalDownloadItem } from './youtubeLocal';
 import { findInLibrary, fold } from './youtubeMatch';
 import * as ytmusic from './ytmusic';
@@ -14,8 +14,11 @@ import type { ArtistPage, SearchResponse, YoutubeAlbumDetail, YoutubeAlbumTrack,
 export { fold } from './youtubeMatch';
 export type { YoutubeAlbum, YoutubeAlbumDetail, YoutubeAlbumTrack, YoutubeArtist, YoutubeArtistResult, YoutubeResult } from './ytmusic';
 
-/** Navidrome detecta los archivos nuevos en ~2 s; esperamos un poco antes de refrescar la biblioteca. */
-const LIBRARY_REFRESH_DELAY_MS = 4000;
+/**
+ * Cuándo releer la biblioteca tras terminar una descarga. El servidor ya le pide a Navidrome que la indexe en seguida
+ * (~1 s); la segunda vuelta es por si el servidor es de una versión anterior y Navidrome tarda más.
+ */
+const LIBRARY_REFRESH_DELAYS_MS = [1500, 5000];
 const POLL_MS = 1500;
 
 export type YoutubeJob = {
@@ -266,7 +269,7 @@ export function useYoutubeDownloads() {
     const previous = seenDone.current;
     seenDone.current = done;
     if (maybeSession && previous && [...done].some((id) => !previous.has(id))) {
-      setTimeout(() => invalidateLibrary(source), LIBRARY_REFRESH_DELAY_MS);
+      for (const delay of LIBRARY_REFRESH_DELAYS_MS) setTimeout(() => invalidateLibrary(source), delay);
     }
   }, [downloads.data, source, maybeSession]);
 
@@ -348,7 +351,8 @@ export function useYoutubeDownloads() {
 export const cancelYoutubeJob = (session: Session, jobId: string) =>
   request<{ job: YoutubeJob }>(youtubeUrl(session, `downloads/${encodeURIComponent(jobId)}`), { method: 'DELETE' });
 
-const RESOLVE_POLL_MS = 2500;
+/** La canción aparece ~1 s después de descargarse (el servidor pide el escaneo a Navidrome): se consulta seguido. */
+const RESOLVE_POLL_MS = 1000;
 /** Con las pausas por el control anti-bots, una descarga puede tardar bastante. */
 const RESOLVE_TIMEOUT_MS = 2 * 60 * 60_000;
 const resolving = new Map<string, Promise<Song>>();
@@ -379,7 +383,8 @@ export function ensureInLibrary(source: MusicSource, result: YoutubeResult): Pro
     queryClient.invalidateQueries({ queryKey: sourceKey(source, 'youtube', 'downloads') });
     const deadline = Date.now() + RESOLVE_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const res = await fetch(youtubeUrl(session, `downloads/${encodeURIComponent(job.id)}/song`)).catch(() => null);
+      // Con tiempo límite: una consulta colgada dejaba esta espera (y quien la comparte) parada para siempre.
+      const res = await fetchWithTimeout(youtubeUrl(session, `downloads/${encodeURIComponent(job.id)}/song`), {}, 15_000).catch(() => null);
       const body = await res?.json().catch(() => null);
       if (res?.status === 200 && body?.song) {
         // La biblioteca ya la incluye: se refrescan las listas.

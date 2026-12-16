@@ -125,7 +125,7 @@ export default function YoutubeAlbumScreen() {
               <Text className="text-accent text-sm font-semibold">Cancelar descargas</Text>
             </Pressable>
           )}
-          <Text className="text-muted text-sm px-5 mb-1">Toca una canción para escucharla antes de descargarla.</Text>
+          <Text className="text-muted text-sm px-5 mb-1">Toca una canción para escucharla; la flecha la descarga.</Text>
         </View>
       }
       ListFooterComponent={
@@ -134,7 +134,7 @@ export default function YoutubeAlbumScreen() {
         </Text>
       }
       renderItem={({ item }) => (
-        <ResultRow result={item} job={jobByVideo.get(item.id)} onDownload={() => startAlbum(a, [item])} onCancel={(id) => cancel([id])} />
+        <ResultRow result={item} list={a.tracks} job={jobByVideo.get(item.id)} onDownload={() => startAlbum(a, [item])} onCancel={(id) => cancel([id])} />
       )}
     />
     <PreviewBar bottom={Math.max(insets.bottom, 14) + 8} />

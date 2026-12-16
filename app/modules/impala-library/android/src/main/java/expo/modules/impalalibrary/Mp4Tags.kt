@@ -25,7 +25,10 @@ data class Mp4Tags(
 object Mp4Tagger {
   private data class Box(val type: String, val offset: Long, val size: Long)
 
-  fun write(src: File, dst: File, tags: Mp4Tags) = writeUdta(src, dst, udtaBox(ilst(tags)))
+  fun write(src: File, dst: File, tags: Mp4Tags) = writeUdta(src, dst, udtaFor(tags))
+
+  /** La caja `udta` completa (etiquetas y carátula), para escribirla directamente en una moov nueva. */
+  fun udtaFor(tags: Mp4Tags): ByteArray = udtaBox(ilst(tags))
 
   /**
    * La caja `udta` (etiquetas y carátula) de un MP4 ya abierto, tal cual; null si no tiene. Sirve para pasar las

@@ -27,6 +27,15 @@ const MAX_BATCH_DOWNLOADS = 100;
  * El directorio temporal vive dentro de musicDir para que el paso final sea un link()
  * dentro del mismo montaje (atómico); un .ndignore evita que Navidrome lo indexe.
  */
+/** Espera tras la última descarga antes de pedir el escaneo (un álbum entero → un escaneo, no uno por canción). */
+const SCAN_DEBOUNCE_MS = 800;
+
+/** Las credenciales Subsonic de la petición (las mismas con las que se autenticó). */
+function credsOf(req) {
+  const { u, t, s } = req.query ?? {};
+  return typeof u === 'string' && typeof t === 'string' && typeof s === 'string' ? { u, t, s } : null;
+}
+
 export async function createApp(config) {
   const tmpDir = path.join(config.musicDir, TMP_DIRNAME);
   const destDir = path.join(config.musicDir, config.uploadSubdir);
@@ -88,6 +97,19 @@ export async function createApp(config) {
     res.json(await library.restoreSong(req.params.id, req.query));
   });
 
+  // Cada canción descargada se indexa ya: sin esto Navidrome la ve cuando su vigilante de archivos despierta (segundos)
+  // o en el escaneo de cada hora. Varias seguidas (un álbum) se agrupan en un solo escaneo.
+  const scanner = createSubsonic({ navidromeUrl: config.navidromeUrl, client: 'impala-uploader', fetchImpl: config.fetchImpl });
+  let scanTimer = null;
+  const scanSoon = (job) => {
+    if (!job.creds || !config.navidromeUrl) return;
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(() => {
+      scanner(job.creds, 'startScan', {}).catch((err) => console.warn('no se pudo pedir un escaneo a Navidrome:', err.message));
+    }, SCAN_DEBOUNCE_MS);
+    scanTimer.unref?.();
+  };
+
   const youtube = config.ytDlp
     ? createYoutube({
         ytDlp: config.ytDlp,
@@ -101,6 +123,8 @@ export async function createApp(config) {
         anonCookies: config.ytAnonCookiesFile ? createAnonCookies({ file: config.ytAnonCookiesFile, fetchImpl: config.fetchImpl }) : null,
         spawnImpl: config.spawnImpl,
         fetchImpl: config.fetchImpl,
+        onStored: scanSoon,
+        ...config.youtubeOptions,
       })
     : null;
   const requireYoutube = (_req, _res, next) => (youtube ? next() : next(httpError(503, 'yt-dlp no está instalado en el servidor')));
@@ -135,10 +159,10 @@ export async function createApp(config) {
       if (items.length === 0 || items.length > MAX_BATCH_DOWNLOADS) throw httpError(400, `Entre 1 y ${MAX_BATCH_DOWNLOADS} descargas a la vez`);
       // Se validan todas antes de encolar ninguna.
       for (const item of items) if (typeof item?.id !== 'string') throw httpError(400, 'Identificador de video inválido');
-      return res.status(202).json({ jobs: items.map((item) => youtube.enqueue(item.id, item)) });
+      return res.status(202).json({ jobs: items.map((item) => youtube.enqueue(item.id, item, credsOf(req))) });
     }
     // Una sola canción la pide alguien esperando el resultado: va delante de las tandas.
-    res.status(202).json({ job: youtube.enqueue(req.body?.id, { ...req.body, priority: true }) });
+    res.status(202).json({ job: youtube.enqueue(req.body?.id, { ...req.body, priority: true }, credsOf(req)) });
   });
 
   // La canción en la biblioteca una vez descargada (para reproducirla, añadirla a la cola, etc.).

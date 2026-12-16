@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import ImpalaPlayer from '../../modules/impala-player';
+import { playableUrl } from '@/platform/remoteAudio';
 
 /**
  * Vista previa de un resultado de YouTube: suena en un reproductor nativo aparte, así que la cola no
@@ -41,7 +42,7 @@ let generation = 0;
 /** Mientras se resuelve el audio, los eventos que lleguen son de la fuente anterior. */
 let starting = false;
 /** Lo que suena ahora: si falla, se pasa al siguiente paso. */
-let current: { source: PreviewSource; step: Step; token: number; startMs: number } | null = null;
+let current: { source: PreviewSource; step: Step; token: number; startMs: number; url: string } | null = null;
 /** Descubrir: al terminar, en vez de cerrar la vista previa (y reanudar la música), pasa a la siguiente. */
 let onEnded: (() => void) | null = null;
 
@@ -49,6 +50,12 @@ function set(patch: Partial<PreviewState>) {
   state = { ...state, ...patch };
   listeners.forEach((l) => l());
 }
+
+/**
+ * El audio que ya está sonando en la vista previa de `id` (null si es otra o aún no suena). Al pasarla al reproductor
+ * grande se reutiliza: no hace falta volver a pedirla a YouTube y lo ya descargado sale de la caché.
+ */
+export const previewUrlOf = (id: string) => (state.id === id && current && state.status !== 'error' ? current.url : null);
 
 /** Lo que suena en la vista previa (fuera de React). */
 export const getPreview = () => state;
@@ -97,9 +104,10 @@ async function play(source: PreviewSource, step: Step, token: number, startMs = 
   // Mientras tanto empezó otra vista previa o se detuvo esta.
   if (token !== generation) return;
   if (!url) return finish('error');
-  current = { source, step, token, startMs };
+  current = { source, step, token, startMs, url };
   starting = false;
-  await ImpalaPlayer.startPreview(url, startMs).catch(() => finish('error'));
+  // En el PC por la app (files.rs /remote), que guarda lo descargado para el reproductor grande.
+  await ImpalaPlayer.startPreview(playableUrl(url), startMs).catch(() => finish('error'));
 }
 
 function listen() {

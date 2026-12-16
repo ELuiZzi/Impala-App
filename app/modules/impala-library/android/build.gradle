@@ -17,4 +17,6 @@ android {
 dependencies {
   // FileProvider: el APK de una actualización se le pasa al instalador del sistema como content://.
   implementation "androidx.core:core-ktx:1.13.1"
+  // Pruebas en la JVM del re-empaquetador de MP4 (Mp4Defrag), con archivos reales de YouTube.
+  testImplementation "junit:junit:4.13.2"
 }

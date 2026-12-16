@@ -14,6 +14,7 @@ import type { Song } from '@/sources';
 import { setTranslationEnabled, useLyricsTranslation, useTranslationPrefs } from '@/api/translate';
 import { showToast } from '@/components/Toast';
 import { usePlayer } from '@/player/store';
+import { LYRICS_FONT_FAMILY } from './lyricsFont';
 import { TranslateBubble } from './TranslateBubble';
 
 /** La línea se activa un poco antes de cantarse, como en Apple Music. */
@@ -24,10 +25,13 @@ const WAVE_MS = 220;
 const MS_PER_CHAR = 80;
 const FONT_SIZE = 28;
 const LINE_HEIGHT = 36;
-/** Montserrat (licencia OFL), incrustada en la app con el plugin de expo-font. */
-const LYRIC_FONT: TextStyle = { fontFamily: 'Montserrat', fontWeight: '700' };
+/**
+ * League Spartan (licencia OFL). En Android va incrustada con el plugin de expo-font (app.json); en el PC se registra
+ * con @font-face desde los archivos empaquetados (lyricsFont.web.ts).
+ */
+const LYRIC_FONT: TextStyle = { fontFamily: LYRICS_FONT_FAMILY, fontWeight: '700' };
 /** La traducción, más pequeña y ligera, bajo cada línea. */
-const TRANSLATION_FONT: TextStyle = { fontFamily: 'Montserrat', fontWeight: '500', fontSize: 17, lineHeight: 23, color: 'white', marginTop: 4 };
+const TRANSLATION_FONT: TextStyle = { fontFamily: LYRICS_FONT_FAMILY, fontWeight: '500', fontSize: 17, lineHeight: 23, color: 'white', marginTop: 4 };
 
 /**
  * Posición de reproducción a 60 fps en el hilo de UI: el reproductor la informa cada 500 ms y entre
@@ -105,7 +109,7 @@ export function LyricsView({ song, onSeek, scrollGesture, scrollY }: {
   scrollGesture: ReturnType<typeof Gesture.Native>;
   scrollY: SharedValue<number>;
 }) {
-  const lyrics = useLyrics(song.id, true);
+  const lyrics = useLyrics(song, true);
   const position = useSmoothPosition();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const offsets = useRef<number[]>([]);

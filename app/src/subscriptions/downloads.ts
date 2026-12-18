@@ -81,8 +81,9 @@ export async function downloadEpisode(sub: Subscription, episode: Episode): Prom
     let uri: string;
     if (episode.audioUrl) {
       const ext = /\.(m4a|mp3|aac|ogg|opus)(\?|$)/i.exec(episode.audioUrl)?.[1]?.toLowerCase() ?? 'mp3';
-      const file = await File.downloadFileAsync(episode.audioUrl, new File(dir, `${name}.${ext}`), { idempotent: true });
-      uri = file.uri;
+      // El módulo nativo lo baja con varias conexiones a la vez (un episodio de 1 h llega varias veces más rápido).
+      const path = decodeURIComponent(new File(dir, `${name}.${ext}`).uri.replace(/^file:\/\//, ''));
+      uri = (await ImpalaLibrary.downloadFile(`episode-${name}`, episode.audioUrl, path, 'Impala (Android)')).uri;
     } else if (episode.videoId) {
       // Audio de YouTube: lo descarga, etiqueta y guarda el módulo nativo (como las canciones), aquí en privado.
       const stream = await audioStream(episode.videoId);

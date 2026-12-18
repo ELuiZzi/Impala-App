@@ -94,6 +94,8 @@ declare class ImpalaLibraryModule extends NativeModule<Events> {
   deleteSong(id: string): Promise<boolean>;
   /** Descarga, re-empaqueta, etiqueta y guarda en la carpeta pública. Rechaza con code ERR_CANCELLED si se canceló. */
   downloadYoutube(options: YoutubeDownloadOptions): Promise<{ id: string; uri: string; fileName: string }>;
+  /** Descarga un archivo tal cual a `path` (ruta privada), con varias conexiones a la vez. ERR_CANCELLED si se canceló. */
+  downloadFile(jobId: string, url: string, path: string, userAgent: string | null): Promise<{ uri: string; bytes: number }>;
   cancelDownload(jobId: string): void;
   /** Duración, códec y si se puede recortar. */
   probeAudio(id: string): Promise<AudioProbe>;

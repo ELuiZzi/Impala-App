@@ -30,34 +30,52 @@ import java.io.File
  */
 @OptIn(UnstableApi::class)
 internal object StreamCache {
-  private const val MAX_BYTES = 300L * 1024 * 1024
+  /** Cabe un episodio largo pre-descargado entero (1-2 h son 60-120 MB) además de la música. */
+  private const val MAX_BYTES = 600L * 1024 * 1024
   /** Fragmentos pequeños: lo que el fader descargó queda legible para el principal casi al momento. */
   private const val FRAGMENT_BYTES = 512L * 1024
 
   private var cache: SimpleCache? = null
 
+  /** La caché vigente (la crea si hace falta): EpisodePrefetch escribe en ella lo que el reproductor leerá. */
+  @Synchronized
+  fun cache(context: Context): SimpleCache = cache ?: create(context.applicationContext).also { cache = it }
+
   @Synchronized
   fun dataSourceFactory(context: Context, upstream: DataSource.Factory): DataSource.Factory {
-    val c = cache ?: create(context.applicationContext).also { cache = it }
+    val c = cache(context)
     val cached = CacheDataSource.Factory()
       .setCache(c)
       .setUpstreamDataSourceFactory(upstream)
       .setCacheWriteDataSinkFactory(CacheDataSink.Factory().setCache(c).setFragmentSize(FRAGMENT_BYTES))
       .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-    return DataSource.Factory { RawOnly(cached.createDataSource(), upstream.createDataSource()) }
+    // Episodios: el reproductor solo lee de la caché; quien escribe es EpisodePrefetch. Si el reproductor también
+    // escribiera, al abrir el archivo se quedaría reservado todo lo que falta por bajar y la pre-descarga no podría
+    // guardar nada. Cuando lee de la red, cada 100 KB mira si la pre-descarga ya tiene lo siguiente y pasa al disco.
+    val readOnly = CacheDataSource.Factory()
+      .setCache(c)
+      .setUpstreamDataSourceFactory(upstream)
+      .setCacheWriteDataSinkFactory(null)
+      .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    return DataSource.Factory { RawOnly(cached.createDataSource(), readOnly.createDataSource(), upstream.createDataSource()) }
   }
 
-  /** Abre con la caché los originales del servidor y sin ella todo lo demás. */
-  private class RawOnly(private val cached: DataSource, private val plain: DataSource) : DataSource {
+  /** Abre con la caché los originales del servidor (y los episodios, solo leyendo) y sin ella todo lo demás. */
+  private class RawOnly(private val cached: DataSource, private val episode: DataSource, private val plain: DataSource) : DataSource {
     private var current: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
       cached.addTransferListener(transferListener)
+      episode.addTransferListener(transferListener)
       plain.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-      val source = if (cacheable(dataSpec.uri)) cached else plain
+      val source = when {
+        dataSpec.uri.fragment == EPISODE_FRAGMENT -> episode
+        cacheable(dataSpec.uri) -> cached
+        else -> plain
+      }
       current = source
       return source.open(dataSpec)
     }
@@ -84,6 +102,12 @@ internal object StreamCache {
    */
   private fun cacheable(uri: Uri): Boolean =
     uri.getQueryParameter("format") == "raw" || uri.host?.endsWith(".googlevideo.com") == true
+
+  /**
+   * Marca que la app pone a los enlaces de los episodios (no se envía al servidor): el reproductor los lee de la
+   * caché que llena EpisodePrefetch.
+   */
+  const val EPISODE_FRAGMENT = "impala-episode"
 
   /**
    * Para la vista previa: cada fuente pide la caché vigente (el servicio la libera al cerrarse y la vuelve a crear),

@@ -16,7 +16,17 @@ export function matchesQuery(query: string, ...fields: (string | null | undefine
 }
 
 /** Caja de búsqueda de la cabecera de una lista (Canciones, Artistas, Álbumes, Descargadas, playlists). */
-export function SearchField({ value, onChangeText, placeholder }: { value: string; onChangeText: (text: string) => void; placeholder: string }) {
+export function SearchField({
+  value,
+  onChangeText,
+  placeholder,
+  autoFocus,
+}: {
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder: string;
+  autoFocus?: boolean;
+}) {
   const muted = useThemeColor('muted');
   return (
     <View className="mx-5 flex-row items-center bg-card rounded-xl px-3">
@@ -28,6 +38,8 @@ export function SearchField({ value, onChangeText, placeholder }: { value: strin
         placeholder={placeholder}
         placeholderTextColor={muted}
         autoCorrect={false}
+        autoCapitalize="none"
+        autoFocus={autoFocus}
         returnKeyType="search"
       />
       {value.length > 0 && (

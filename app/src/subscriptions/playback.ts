@@ -1,6 +1,7 @@
 import { youtubePreviewSource } from '@/api/youtube';
 import type { Session } from '@/api/subsonic';
 import { currentSong, isEpisodeId, playerState, playSongs, subscribePlayer } from '@/player/store';
+import { Platform } from 'react-native';
 import { playableUrl } from '@/platform/remoteAudio';
 import ImpalaPlayer from '../../modules/impala-player';
 import { downloadedUri, syncDownloads } from './downloads';
@@ -19,6 +20,8 @@ const RESUME_REWIND_MS = 3000;
 const DONE_RATIO = 0.95;
 /** Cada cuánto se guarda la posición mientras suena (y siempre al pausar o cambiar de pista). */
 const SAVE_EVERY_MS = 10_000;
+/** Un salto de posición mayor que esto (no el avance normal) reordena la pre-descarga. */
+const SEEK_JUMP_MS = 60_000;
 
 /** Id de la pista en el reproductor: «ep:<suscripción>:<episodio>» (ambos codificados, pueden ser enlaces). */
 export const episodeTrackId = (subId: string, episodeId: string) => `ep:${encodeURIComponent(subId)}:${encodeURIComponent(episodeId)}`;
@@ -61,9 +64,47 @@ export function resumePosition(sub: Subscription, episode: Episode): number {
   return p && !p.done ? Math.max(0, p.positionMs - RESUME_REWIND_MS) : 0;
 }
 
+// --- Pre-descarga a la caché (Android) ---------------------------------------------------------
+// Un episodio sin descargar se va bajando a la caché del reproductor con varias conexiones mientras suena (ver
+// EpisodePrefetch.kt): con mala conexión después, sigue sonando desde el disco.
+
+/** Marca para que el reproductor guarde el audio del podcast en su caché (no se envía al servidor). */
+const CACHE_MARK = '#impala-episode';
+
+/** El episodio que se está pre-descargando: su pista, su URL y su duración (para pasar de ms a fracción). */
+let prefetching: { id: string; url: string; durationMs: number | null; fromMs: number } | null = null;
+
+const GOOGLEVIDEO = /^https:\/\/[^/]+\.googlevideo\.com\//;
+/**
+ * Con datos móviles la pre-descarga solo va ~20 min por delante: al avanzar esto, se vuelve a lanzar desde donde
+ * va (con Wi-Fi ya está todo y no baja nada).
+ */
+const PREFETCH_AGAIN_MS = 10 * 60_000;
+
+function prefetch(id: string, url: string, durationMs: number | null, positionMs: number) {
+  // Solo lo marcado (audio del podcast o de YouTube directo; no archivos descargados ni el servidor).
+  if (Platform.OS !== 'android' || !url.endsWith(CACHE_MARK)) return;
+  prefetching = { id, url, durationMs, fromMs: positionMs };
+  ImpalaPlayer.prefetchEpisode(url, durationMs ? Math.min(1, positionMs / durationMs) : 0);
+}
+
+function stopPrefetch() {
+  if (!prefetching) return;
+  prefetching = null;
+  ImpalaPlayer.stopEpisodePrefetch();
+}
+
 async function start(sub: Subscription, episode: Episode, positionMs: number, attempt: number) {
-  const url = playableUrl(await audioUrl(sub, episode, attempt));
+  let raw = await audioUrl(sub, episode, attempt);
+  // El audio del podcast o el de YouTube directo: marcado para leerlo de la caché que llena la pre-descarga.
+  if (Platform.OS === 'android' && (raw === episode.audioUrl || GOOGLEVIDEO.test(raw)) && /^https?:\/\//.test(raw)) {
+    raw = `${raw.split('#')[0]}${CACHE_MARK}`;
+  }
+  const url = playableUrl(raw);
   const id = episodeTrackId(sub.id, episode.id);
+  const durationMs = sub.progress[episode.id]?.durationMs ?? (episode.durationSec ? episode.durationSec * 1000 : null);
+  // Antes de que el reproductor lo abra: así la pre-descarga va por delante desde el primer tramo.
+  prefetch(id, url, durationMs, positionMs);
   // Velocidad propia de los episodios, sin cambiar el tono ni la reverb (el «sped up» de la música no se aplica).
   ImpalaPlayer.setPlaybackTuning(id, episodeSpeed(), 0, false, 0);
   attempts.set(id, attempt);
@@ -122,6 +163,9 @@ export function startEpisodeTracking() {
     const song = currentSong(s);
     const id = song && isEpisodeId(song.id) ? song.id : null;
 
+    // Suena otra cosa: la pre-descarga del episodio anterior sobra.
+    if (prefetching && prefetching.id !== id) stopPrefetch();
+
     // Cambió de pista: lo último que se supo de la anterior.
     if (last && last.id !== id) {
       save(last.id, last.positionMs, last.durationMs);
@@ -133,6 +177,15 @@ export function startEpisodeTracking() {
       if (last) save(id, last.positionMs, last.durationMs, true);
       last = { id, positionMs: 0, durationMs: s.durationMs, playing: false, savedAt: Date.now() };
       return;
+    }
+
+    // Saltó lejos (adelantó o retrocedió) o ya avanzó bastante: la pre-descarga sigue desde ahí.
+    if (
+      prefetching?.id === id &&
+      last?.id === id &&
+      (Math.abs(s.positionMs - last.positionMs) > SEEK_JUMP_MS || s.positionMs - prefetching.fromMs > PREFETCH_AGAIN_MS)
+    ) {
+      prefetch(id, prefetching.url, s.durationMs ?? prefetching.durationMs, s.positionMs);
     }
 
     const now = Date.now();

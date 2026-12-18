@@ -101,8 +101,8 @@ export const music = (endpoint: string, body: object, signal?: AbortSignal, hl?:
   call(endpoint, body, { host: 'music', client: webRemix(), visitorData: visitor, signal, hl });
 
 /** YouTube (WEB). */
-export const youtube = (endpoint: string, body: object, signal?: AbortSignal) =>
-  call(endpoint, body, { host: 'www', client: web(), visitorData: visitor, signal });
+export const youtube = (endpoint: string, body: object, signal?: AbortSignal, hl?: string) =>
+  call(endpoint, body, { host: 'www', client: web(), visitorData: visitor, signal, hl });
 
 // --- Identidad de visitante ---------------------------------------------------------------------
 // visitorData identifica a un visitante anónimo (como la cookie VISITOR_INFO1_LIVE). Sin él, el

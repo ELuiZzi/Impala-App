@@ -52,6 +52,8 @@ class PlaybackService : MediaSessionService() {
       .setUserAgent("Impala/0.1 (Android)")
       .setConnectTimeoutMs(15_000)
       .setReadTimeoutMs(30_000)
+      // Los podcasts pasan por medidores de audiencia que a veces redirigen de http a https.
+      .setAllowCrossProtocolRedirects(true)
     // DefaultDataSource también resuelve file:// y content:// (modo local, descargas) sin pasar por la
     // caché; solo lo que llega por red se guarda en StreamCache, compartida con el fader del crossfade.
     val dataSource = DefaultDataSource.Factory(this, StreamCache.dataSourceFactory(this, http))

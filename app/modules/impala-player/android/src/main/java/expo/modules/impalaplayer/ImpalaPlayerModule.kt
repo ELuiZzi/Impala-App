@@ -374,6 +374,16 @@ class ImpalaPlayerModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     /** La próxima vez que [songId] empiece en el principal, sus ajustes de velocidad entran poco a poco (PlaybackTuning). */
+    /**
+     * Baja a la caché el episodio que va a sonar (o suena), desde `startFraction` de su duración, con varias
+     * conexiones: Wi-Fi, entero; datos móviles, ~20 min por delante. Ver EpisodePrefetch.
+     */
+    Function("prefetchEpisode") { url: String, startFraction: Double ->
+      EpisodePrefetch.start(context, url, startFraction, "Impala (Android)")
+    }
+
+    Function("stopEpisodePrefetch") { EpisodePrefetch.stop() }
+
     AsyncFunction("easeInTuning") { songId: String ->
       prefs().edit().putString(PlaybackTuning.KEY_EASE, "$songId|${System.currentTimeMillis()}").apply()
     }

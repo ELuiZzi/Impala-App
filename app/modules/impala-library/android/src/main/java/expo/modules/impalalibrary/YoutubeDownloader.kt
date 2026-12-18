@@ -69,12 +69,51 @@ class YoutubeDownloader(
   /** Tareas secundarias de una descarga (la carátula, en paralelo al audio). */
   private val helpers = Executors.newCachedThreadPool { r -> Thread(r, "impala-youtube-aux").apply { isDaemon = true } }
   private val cancelled = ConcurrentHashMap.newKeySet<String>()
-  private val active = AtomicReference<HttpURLConnection?>(null)
+  private val active = AtomicReference<ParallelFetch?>(null)
 
   fun cancel(jobId: String) {
     cancelled += jobId
-    // Corta la lectura en curso en seguida en vez de esperar al siguiente bloque.
-    active.get()?.let { runCatching { it.disconnect() } }
+    // Corta las lecturas en curso en seguida en vez de esperar al siguiente bloque.
+    active.get()?.abort()
+  }
+
+  /**
+   * Descarga un archivo tal cual (el audio de un podcast) a `dest`, con varias conexiones a la vez. En la misma
+   * cola que las de YouTube.
+   */
+  fun startFile(jobId: String, url: String, dest: File, userAgent: String?, resolve: (Map<String, Any?>) -> Unit, reject: (Exception) -> Unit) {
+    executor.execute {
+      val part = File(dest.parentFile, "${dest.name}.part")
+      try {
+        dest.parentFile?.mkdirs()
+        val t0 = SystemClock.elapsedRealtime()
+        val bytes = fetcher(jobId, userAgent).fetch(url, part, ParallelFetch.Mode.HEADER, null)
+        if (!part.renameTo(dest)) {
+          part.copyTo(dest, overwrite = true)
+          part.delete()
+        }
+        Log.i(TAG, "archivo ${dest.name}: ${bytes / 1024} KB en ${SystemClock.elapsedRealtime() - t0} ms")
+        resolve(mapOf("uri" to Uri.fromFile(dest).toString(), "bytes" to bytes.toDouble()))
+      } catch (e: Exception) {
+        part.delete()
+        reject(if (jobId in cancelled) DownloadCancelled() else e)
+      } finally {
+        active.set(null)
+        cancelled -= jobId
+      }
+    }
+  }
+
+  /** Un ParallelFetch que avisa del progreso de `jobId` (como mucho cada PROGRESS_MS) y se puede cancelar. */
+  private fun fetcher(jobId: String, userAgent: String?): ParallelFetch {
+    var lastReport = 0L
+    return ParallelFetch(userAgent, { jobId in cancelled }) { done, total ->
+      val now = SystemClock.elapsedRealtime()
+      if (total != null && now - lastReport > PROGRESS_MS) {
+        lastReport = now
+        onProgress(jobId, "downloading", done.toDouble() / total)
+      }
+    }.also { active.set(it) }
   }
 
   fun start(job: YoutubeDownload, resolve: (Map<String, Any?>) -> Unit, reject: (Exception) -> Unit) {
@@ -150,50 +189,16 @@ class YoutubeDownloader(
     }
 
   /**
-   * Por tramos de 10 MB con el parámetro `range` (como yt-dlp): las peticiones del archivo entero las frena
-   * YouTube a velocidad de reproducción.
+   * Por tramos con el parámetro `range` (como yt-dlp: las peticiones del archivo entero las frena YouTube a
+   * velocidad de reproducción), varios a la vez: un episodio largo de un canal llega varias veces más rápido.
    */
   private fun fetchAudio(job: YoutubeDownload, file: File) {
-    FileOutputStream(file).use { out ->
-      val buf = ByteArray(64 * 1024)
-      var total = job.contentLength?.takeIf { it > 0 }
-      var pos = 0L
-      var lastReport = 0L
-      while (true) {
-        check(job)
-        val end = total?.let { min(pos + CHUNK, it) - 1 }
-        val sep = if ('?' in job.url) '&' else '?'
-        val conn = open(if (end != null) "${job.url}${sep}range=$pos-$end" else job.url, job.userAgent)
-        active.set(conn)
-        try {
-          val code = conn.responseCode
-          if (code !in 200..299) throw Exception("YouTube respondió HTTP $code")
-          if (total == null) total = conn.contentLengthLong.takeIf { it > 0 }
-          val before = pos
-          conn.inputStream.use { input ->
-            while (true) {
-              val n = input.read(buf)
-              if (n < 0) break
-              out.write(buf, 0, n)
-              pos += n
-              val now = System.currentTimeMillis()
-              if (now - lastReport > PROGRESS_MS) {
-                lastReport = now
-                total?.let { onProgress(job.jobId, "downloading", pos.toDouble() / it) }
-              }
-            }
-          }
-          if (end == null) break
-          if (pos == before) throw Exception("YouTube cortó la descarga")
-          if (pos >= total!!) break
-        } catch (e: Exception) {
-          check(job)
-          throw e
-        } finally {
-          active.set(null)
-          conn.disconnect()
-        }
-      }
+    val total = job.contentLength?.takeIf { it > 0 }
+      ?: Uri.parse(job.url).getQueryParameter("clen")?.toLongOrNull()
+    try {
+      fetcher(job.jobId, job.userAgent).fetch(job.url, file, ParallelFetch.Mode.PARAM, total, chunk = YT_CHUNK)
+    } finally {
+      active.set(null)
     }
   }
 
@@ -315,7 +320,8 @@ class YoutubeDownloader(
   companion object {
     private const val COVER_WAIT_S = 15L
     private const val TAG = "ImpalaYT"
-    private const val CHUNK = 10L * 1024 * 1024
+    /** 2 MB por tramo: una canción (~4 MB) va en 2 conexiones a la vez y un episodio de 1 h (~60 MB) en 4. */
+    private const val YT_CHUNK = 2L * 1024 * 1024
     private const val TIMEOUT_MS = 20_000
     private const val PROGRESS_MS = 300L
     private const val MAX_COVER = 1200

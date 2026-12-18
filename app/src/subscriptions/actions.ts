@@ -1,6 +1,5 @@
 import { router } from 'expo-router';
 import { Alert } from 'react-native';
-import { closeSheet, showSheet } from '@/components/sheets/store';
 import { showToast } from '@/components/Toast';
 import { scheduleBackgroundChecks } from './background';
 import { removeAllDownloads, syncDownloads } from './downloads';
@@ -17,24 +16,7 @@ function afterSubscribe() {
 
 export const openSubscription = (sub: Subscription) => router.push({ pathname: '/biblioteca/suscripciones/[id]', params: { id: sub.id } });
 
-/** Pide el enlace (canal, video o podcast) y se suscribe; los errores se ven en la propia hoja. */
-export function promptSubscribe(onAdded?: (s: Subscription) => void) {
-  showSheet({
-    kind: 'prompt',
-    title: 'Nueva suscripción',
-    placeholder: 'Enlace del canal, de un video o del podcast',
-    confirmLabel: 'Suscribirme',
-    onSubmit: async (text) => {
-      const sub = await addSubscription(text);
-      closeSheet();
-      showToast(`Suscrito a ${sub.title}`, 'checkmark-circle');
-      afterSubscribe();
-      onAdded?.(sub);
-    },
-  });
-}
-
-/** Suscribirse sin preguntar (p. ej. desde la página de un canal). Devuelve si se pudo. */
+/** Suscribirse a un enlace o id (desde «Nueva suscripción» o la página de un artista). Devuelve si se pudo. */
 export async function subscribeTo(input: string): Promise<Subscription | null> {
   try {
     const sub = await addSubscription(input);

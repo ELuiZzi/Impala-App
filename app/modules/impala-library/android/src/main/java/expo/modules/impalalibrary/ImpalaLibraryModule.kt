@@ -196,7 +196,18 @@ class ImpalaLibraryModule : Module() {
       }
     }
 
-    /** Cancela la descarga de YouTube en curso con ese id (si ya terminó, no hace nada). */
+    /**
+     * Descarga un archivo tal cual (el audio de un podcast) a una ruta privada, con varias conexiones a la vez.
+     * Avisa del progreso con onDownload; resuelve { uri, bytes }. Se cancela con cancelDownload(jobId).
+     */
+    AsyncFunction("downloadFile") { jobId: String, url: String, path: String, userAgent: String?, promise: Promise ->
+      downloader.startFile(jobId, url, java.io.File(path.removePrefix("file://")), userAgent, { promise.resolve(it) }) { e ->
+        if (e is DownloadCancelled) promise.reject(CodedException("ERR_CANCELLED", "Descarga cancelada", null))
+        else promise.reject(CodedException("ERR_DOWNLOAD", e.message ?: "No se pudo descargar", e))
+      }
+    }
+
+    /** Cancela la descarga en curso con ese id (si ya terminó, no hace nada). */
     Function("cancelDownload") { jobId: String -> downloader.cancel(jobId) }
 
     /** Crea la carpeta si no existe (p. ej. Music/Impala la primera vez). Devuelve si existe al terminar. */

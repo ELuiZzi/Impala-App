@@ -59,6 +59,10 @@ const ImpalaLibrary = {
       throw Object.assign(new Error(message), message === 'Descarga cancelada' ? { code: 'ERR_CANCELLED' } : {});
     }
   },
+  /** En el PC los episodios no se descargan (canDownloadEpisodes es solo Android). */
+  downloadFile: async (): Promise<{ uri: string; bytes: number }> => {
+    throw new Error('No disponible en el PC');
+  },
   cancelDownload: (jobId: string) => void invoke('fs_cancel', { key: jobId }).catch(() => {}),
   probeAudio: (id: string): Promise<AudioProbe> => invoke<AudioProbe>('media_probe', { id }),
   waveform: (id: string, points: number): Promise<number[]> => invoke<number[]>('media_waveform', { id, points }),

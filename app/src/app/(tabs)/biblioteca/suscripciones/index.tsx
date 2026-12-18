@@ -7,7 +7,8 @@ import { contextMenu } from '@/components/desktop/contextMenu';
 import { LargeTitle } from '@/components/LargeTitle';
 import { EmptyState } from '@/components/states';
 import { useThemeColor } from '@/components/theme';
-import { confirmUnsubscribe, openSubscription as open, promptSubscribe } from '@/subscriptions/actions';
+import { router } from 'expo-router';
+import { confirmUnsubscribe, openSubscription as open } from '@/subscriptions/actions';
 import { canDownloadEpisodes, syncDownloads } from '@/subscriptions/downloads';
 import { relativeDate } from '@/subscriptions/format';
 import { newCount, refreshAll, setDownloadWifiOnly, type Subscription, useDownloadWifiOnly, useSubscriptions, visibleEpisodes } from '@/subscriptions/store';
@@ -43,7 +44,7 @@ export default function SuscripcionesScreen() {
           title="Suscripciones"
           back
           right={
-            <Pressable onPress={() => promptSubscribe(open)} hitSlop={12} className="flex-row items-center gap-1 active:opacity-50">
+            <Pressable onPress={() => router.push('/biblioteca/suscripciones/nueva')} hitSlop={12} className="flex-row items-center gap-1 active:opacity-50">
               <Ionicons name="add" size={24} color={accent} />
               <Text className="text-accent text-base">Añadir</Text>
             </Pressable>
@@ -54,7 +55,7 @@ export default function SuscripcionesScreen() {
         <EmptyState
           icon="radio-outline"
           title="Aún no tienes suscripciones"
-          subtitle="Sigue un canal de YouTube (oraciones, misa, predicaciones…) o un podcast: toca «Añadir» y pega su enlace o el de cualquiera de sus videos."
+          subtitle="Sigue un canal de YouTube (oraciones, misa, predicaciones…) o un podcast: toca «Añadir» y búscalo por su nombre."
         />
       }
       ListFooterComponent={subs.length > 0 && canDownloadEpisodes ? <WifiOnly /> : undefined}

@@ -147,6 +147,9 @@ declare class ImpalaPlayerModule extends NativeModule<Events> {
    * misma caché que lee la vista previa: al llegar a ella suena al instante. Sin sonido ni reproductor visible.
    */
   prefetchPreview(url: string, positionMs: number): Promise<void>;
+  /** Baja a la caché del reproductor el episodio de `url` desde esa fracción (0-1): Wi-Fi entero, datos ~20 min. */
+  prefetchEpisode(url: string, startFraction: number): void;
+  stopEpisodePrefetch(): void;
   /**
    * La próxima vez que `songId` empiece en el reproductor principal, su velocidad, tono y reverberación entran poco a
    * poco desde lo normal (viene de la vista previa, que suena sin ajustes) en vez de saltar de golpe.

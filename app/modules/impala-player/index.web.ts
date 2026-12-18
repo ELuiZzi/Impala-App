@@ -83,6 +83,9 @@ const ImpalaPlayer = {
   seekPreview,
   stopPreview,
   prefetchPreview,
+  // En el PC el navegador lleva su propio búfer del audio.
+  prefetchEpisode: () => {},
+  stopEpisodePrefetch: () => {},
   easeInTuning: async (songId: string) => engine.easeInTuning(songId),
 
   // En PC se usa el cliente de Tailscale de Windows: Impala no lo enciende ni lo apaga.

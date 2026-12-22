@@ -2,7 +2,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, Text, View } from 'react-native';
 import { isFavoritesPlaylist, useIsFavorite } from '@/library/favorites';
 import { downloadStatusOf, useOffline } from '@/offline/store';
-import { currentSong, usePlayer } from '@/player/store';
+import { isDownloadingSaved, useSavedDownloads } from '@/online/downloads';
+import { currentSong, isYoutubeId, usePlayer } from '@/player/store';
 import { useSource, type Album, type Artist, type Playlist, type Song } from '@/sources';
 import { Artwork } from './Artwork';
 import { contextMenu } from './desktop/contextMenu';
@@ -39,6 +40,7 @@ export function SongRow({ song, showArtwork = true, onPress, onMore }: SongRowPr
   const subtitle = [artistName(song.artist), showArtwork ? albumName(song.album) : null].filter(Boolean).join(' · ');
   const isCurrent = usePlayer((s) => currentSong(s)?.id === song.id);
   const download = useOffline((s) => downloadStatusOf(s, song.id));
+  const saving = useSavedDownloads(() => isYoutubeId(song.id) && isDownloadingSaved(song.id));
   const favorite = useIsFavorite(song.id);
   const accent = useThemeColor('accent');
   const muted = useThemeColor('muted');
@@ -60,8 +62,9 @@ export function SongRow({ song, showArtwork = true, onPress, onMore }: SongRowPr
           <ListMarquee always={isCurrent} className={`text-base ${isCurrent ? 'text-accent' : 'text-foreground'}`}>{song.title}</ListMarquee>
           <View className="flex-row items-center">
             {favorite && <Ionicons name="star" size={12} color={accent} style={{ marginRight: 4 }} />}
+            {isYoutubeId(song.id) && !saving && <Ionicons name="cloud-outline" size={13} color={muted} style={{ marginRight: 4 }} accessibilityLabel="Sin descargar" />}
             {download === 'downloaded' && <Ionicons name="arrow-down-circle" size={13} color={muted} style={{ marginRight: 4 }} />}
-            {(download === 'downloading' || download === 'queued') && (
+            {(saving || download === 'downloading' || download === 'queued') && (
               <Ionicons name="cloud-download-outline" size={13} color={accent} style={{ marginRight: 4 }} />
             )}
             {subtitle ? <ListMarquee always={isCurrent} className="text-muted text-sm" containerClassName="flex-shrink">{subtitle}</ListMarquee> : null}

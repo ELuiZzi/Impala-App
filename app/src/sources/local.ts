@@ -19,6 +19,7 @@ import type {
   SourceCapabilities,
 } from './types';
 import { DEVICE } from '@/components/device';
+import { withOnline } from '@/online/source';
 
 /** Lo que exige un servidor (yt-dlp, ffmpeg) o no tiene sentido con archivos del teléfono. */
 const pc = Platform.OS === 'web';
@@ -48,7 +49,9 @@ const fold = (text: string | null | undefined) =>
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase();
 
-const compare = (a: string | undefined, b: string | undefined) => fold(a).localeCompare(fold(b), 'es');
+// Un solo comparador: localeCompare crea uno en cada llamada, y al ordenar cientos de canciones se nota.
+const collator = new Intl.Collator('es');
+const compare = (a: string | undefined, b: string | undefined) => collator.compare(fold(a), fold(b));
 
 type Library = {
   songs: Song[];
@@ -381,7 +384,7 @@ export class LocalSource implements MusicSource {
   };
 }
 
-export const localSource = new LocalSource();
+export const localSource = withOnline(new LocalSource());
 
 /** Vuelve a leer el índice de Android y refresca las pantallas (al cambiar archivos o carpetas). */
 export function refreshLocalLibrary() {

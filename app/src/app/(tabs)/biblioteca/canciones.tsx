@@ -1,13 +1,17 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useAllSongs } from '@/api/queries';
 import { LargeTitle } from '@/components/LargeTitle';
 import { PlayButtons } from '@/components/PlayButtons';
+import { SavedBar } from '@/components/SavedBar';
 import { SongRow } from '@/components/rows';
 import { openSortSheet, SongFilterBar, useSongFilter } from '@/components/SongFilter';
 import { EmptyState, ErrorState, Loading } from '@/components/states';
-import { useThemeColor } from '@/components/theme';
+import { closeSheet, showSheet } from '@/components/sheets/store';
+import { songCount, useThemeColor } from '@/components/theme';
+import { playlistFromSongs } from '@/library/duplicate';
+import { showToast } from '@/components/Toast';
 import { useSource } from '@/sources';
 import { openSongActions } from '@/components/sheets/songActions';
 import { playSongs } from '@/player/store';
@@ -16,7 +20,7 @@ export default function CancionesScreen() {
   const source = useSource();
   const songs = useAllSongs();
   const accent = useThemeColor('accent');
-  const data = songs.data?.pages.flat() ?? [];
+  const data = useMemo(() => songs.data?.pages.flat() ?? [], [songs.data]);
   const filter = useSongFilter(data, { key: 'canciones', sorts: ['title', 'artist', 'album', 'recent', 'duration'], initial: 'title' });
   const shown = filter.queue; // todas, en el orden elegido, aunque se esté buscando
 
@@ -25,6 +29,27 @@ export default function CancionesScreen() {
     if (songs.hasNextPage && !songs.isFetchingNextPage && !songs.isError) songs.fetchNextPage();
   }, [songs]);
   const complete = !songs.hasNextPage && !songs.isPending;
+
+  const openMenu = () =>
+    showSheet({
+      kind: 'actions',
+      title: 'Canciones',
+      subtitle: complete ? songCount(data.length) : 'Cargando…',
+      icon: 'musical-notes-outline',
+      options: [
+        ...(data.length > 1 ? [{ label: 'Ordenar…', icon: 'swap-vertical' as const, onPress: () => openSortSheet(filter) }] : []),
+        {
+          label: 'Crear playlist con todas',
+          icon: 'copy-outline',
+          onPress: () => {
+            if (complete) return playlistFromSongs(source, shown, 'Mis canciones');
+            // Aún faltan páginas: la playlist saldría incompleta.
+            closeSheet();
+            showToast('Tus canciones aún se están cargando. Prueba en un momento', 'time-outline');
+          },
+        },
+      ],
+    });
 
   return (
     <FlatList
@@ -38,8 +63,8 @@ export default function CancionesScreen() {
             title="Canciones"
             back
             right={
-              data.length > 1 ? (
-                <Pressable onPress={() => openSortSheet(filter)} hitSlop={12} className="active:opacity-50" accessibilityLabel="Ordenar">
+              data.length > 0 ? (
+                <Pressable onPress={openMenu} hitSlop={12} className="active:opacity-50" accessibilityLabel="Más opciones">
                   <Ionicons name="ellipsis-horizontal-circle" size={28} color={accent} />
                 </Pressable>
               ) : undefined
@@ -51,6 +76,7 @@ export default function CancionesScreen() {
               <View className={complete ? '' : 'opacity-40'} pointerEvents={complete ? 'auto' : 'none'}>
                 <PlayButtons songs={shown} />
               </View>
+              <SavedBar songs={data} />
               <SongFilterBar filter={filter} placeholder="Buscar en tus canciones" />
             </>
           )}

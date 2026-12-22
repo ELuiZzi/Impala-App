@@ -138,6 +138,9 @@ class ImpalaPlayerModule : Module() {
 
   private val previewListener = object : Player.Listener {
     override fun onEvents(player: Player, events: Player.Events) {
+      // Tras un error, este aviso llega después de onPlayerError con el reproductor en IDLE: enviaba «cargando» y tapaba
+      // el error, así que la canción se quedaba cargando para siempre.
+      if (player.playerError != null) return main.removeCallbacks(previewTicker)
       if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) {
         sendPreviewState(player)
         main.removeCallbacks(previewTicker)
@@ -154,7 +157,8 @@ class ImpalaPlayerModule : Module() {
   /**
    * Un 4xx de googlevideo (URL caducada, de otra IP o que exige PO token) no se arregla reintentando:
    * la vista previa falla en seguida y el JS prueba la siguiente fuente (otra identidad o el servidor)
-   * en vez de esperar los ~6 s de reintentos de ExoPlayer.
+   * en vez de esperar los ~6 s de reintentos de ExoPlayer. Un 5xx es del servidor, que ya reintentó por su cuenta:
+   * repetirlo solo dejaba la canción cargando sin fin y multiplicaba las peticiones a YouTube.
    */
   @OptIn(UnstableApi::class)
   /** Trozos en que se pide el audio de una vista previa (~16 s a 128 kbps): ver ChunkedDataSource. */
@@ -170,10 +174,10 @@ class ImpalaPlayerModule : Module() {
 
   @OptIn(UnstableApi::class)
   private fun previewMediaSourceFactory(): ProgressiveMediaSource.Factory {
-    val failFastOn4xx = object : DefaultLoadErrorHandlingPolicy() {
+    val failFast = object : DefaultLoadErrorHandlingPolicy() {
       override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
-        if (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in 400..499) return C.TIME_UNSET
+        if (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in 400..599) return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
       }
     }
@@ -181,7 +185,7 @@ class ImpalaPlayerModule : Module() {
     // si no, cada canción de Descubrir leía 1 MB aunque se pasara a los 3 s.
     return ProgressiveMediaSource.Factory(ChunkedDataSource.Factory(previewDataSource(), PREVIEW_CHUNK_BYTES))
       .setContinueLoadingCheckIntervalBytes(256 * 1024)
-      .setLoadErrorHandlingPolicy(failFastOn4xx)
+      .setLoadErrorHandlingPolicy(failFast)
   }
 
   private fun newPreviewPlayer(): ExoPlayer {
@@ -270,21 +274,6 @@ class ImpalaPlayerModule : Module() {
       it.release()
     }
     preview = null
-  }
-
-  private fun onAppForeground(): Boolean {
-    val ctx = context
-    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val vpnActive = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-    if (Tailscale.isManaged(ctx) && Tailscale.isInstalled(ctx)) {
-      Tailscale.connect(ctx)
-      try {
-        ctx.startService(Intent(ctx, SessionWatchService::class.java))
-      } catch (_: IllegalStateException) {
-        // Solo se puede iniciar en primer plano; se reintenta la próxima vez que la app se abra.
-      }
-    }
-    return vpnActive
   }
 
   override fun definition() = ModuleDefinition {
@@ -469,12 +458,49 @@ class ImpalaPlayerModule : Module() {
           if (i == current) reloadedCurrent = true
         }
         // Sustituir la actual la reinicia: vuelve al mismo punto (si el recorte lo dejó fuera, pasa a la siguiente).
-        if (reloadedCurrent) c.seekTo(current, position)
+        if (reloadedCurrent) {
+          c.seekTo(current, position)
+          // Si había fallado (el enlace de YouTube caducó), con el nuevo sigue sonando.
+          if (c.playbackState == Player.STATE_IDLE && c.playWhenReady) c.prepare()
+        }
+      }
+    }.runOnQueue(Queues.MAIN)
+
+    /**
+     * La canción [id] (guardada sin descargar) ya está descargada: sus copias en la cola pasan a ser [track]. La que
+     * suena sigue como está (cambiarla cortaría el audio), salvo que aún esperara su enlace o hubiera fallado.
+     */
+    AsyncFunction("replaceTrack") { id: String, track: TrackRecord, promise: Promise ->
+      command(promise) { c ->
+        val current = c.currentMediaItemIndex
+        val position = c.currentPosition
+        val item = track.toMediaItem()
+        for (i in 0 until c.mediaItemCount) {
+          val old = c.getMediaItemAt(i)
+          if (old.mediaId != id) continue
+          val stuck = c.playbackState == Player.STATE_IDLE || old.requestMetadata.mediaUri?.scheme == StreamCache.PENDING_SCHEME
+          if (i == current && !stuck) continue
+          c.replaceMediaItem(i, item)
+          if (i == current) {
+            c.seekTo(current, position)
+            if (c.playbackState == Player.STATE_IDLE && c.playWhenReady) c.prepare()
+          }
+        }
       }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("removeTrack") { index: Int, promise: Promise ->
       command(promise) { c -> if (index in 0 until c.mediaItemCount) c.removeMediaItem(index) }
+    }.runOnQueue(Queues.MAIN)
+
+    /** Quita [count] pistas seguidas desde [from]; si la actual es una de ellas, sigue con la que queda en su lugar. */
+    AsyncFunction("removeTracks") { from: Int, count: Int, promise: Promise ->
+      command(promise) { c ->
+        if (from >= 0 && count > 0 && from + count <= c.mediaItemCount) {
+          c.removeMediaItems(from, from + count)
+          if (c.playbackState == Player.STATE_IDLE && c.playWhenReady && c.mediaItemCount > 0) c.prepare()
+        }
+      }
     }.runOnQueue(Queues.MAIN)
 
     /**
@@ -538,22 +564,6 @@ class ImpalaPlayerModule : Module() {
       prefs.edit().remove(PlaybackTuning.songKey(prefs, songId)).apply()
     }
 
-    Function("isTailscaleInstalled") { Tailscale.isInstalled(context) }
-
-    Function("getManageTailscale") { Tailscale.isManaged(context) }
-
-    Function("setManageTailscale") { enabled: Boolean ->
-      context.getSharedPreferences(CrossfadeController.PREFS, Context.MODE_PRIVATE)
-        .edit().putBoolean(Tailscale.KEY_MANAGE, enabled).apply()
-      if (enabled) onAppForeground()
-    }
-
-    /**
-     * La app pasó a primer plano: enciende Tailscale (si Impala lo gestiona) y arranca el vigilante
-     * que lo apagará al cerrarla. Devuelve si la VPN ya estaba activa.
-     */
-    Function("onAppForeground") { onAppForeground() }
-
     AsyncFunction("setRepeatMode") { mode: String, promise: Promise ->
       command(promise) { c ->
         c.repeatMode = when (mode) {
@@ -591,6 +601,7 @@ class ImpalaPlayerModule : Module() {
           val item = c.getMediaItemAt(i)
           mapOf(
             "id" to item.mediaId,
+            "url" to item.requestMetadata.mediaUri?.toString(),
             "title" to item.mediaMetadata.title?.toString(),
             "artist" to item.mediaMetadata.artist?.toString(),
             "album" to item.mediaMetadata.albumTitle?.toString(),

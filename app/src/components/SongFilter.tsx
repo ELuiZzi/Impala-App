@@ -32,7 +32,9 @@ export type SortState = { sort: SongSort; descending: boolean };
 /** Canción con su posición en la lista original (las acciones de una playlist van por posición). */
 export type IndexedSong = { song: Song; index: number };
 
-const compare = (a: string | null | undefined, b: string | null | undefined) => fold(a).localeCompare(fold(b), 'es');
+// Un solo comparador: localeCompare crea uno en cada llamada, y al ordenar cientos de canciones se nota.
+const collator = new Intl.Collator('es');
+const compare = (a: string | null | undefined, b: string | null | undefined) => collator.compare(fold(a), fold(b));
 
 // El orden elegido en cada lista se guarda en el teléfono y se mantiene hasta que el usuario lo cambie.
 const FILE = new File(Paths.document, 'song-sorts.json');
@@ -69,6 +71,12 @@ function saveSort(key: string, state: SortState, initial: SongSort) {
   } catch (e) {
     console.warn('No se pudo guardar el orden de la lista', e);
   }
+}
+
+/** La lista `to` se verá en el mismo orden que `from`. */
+export function copySort(from: string, to: string) {
+  const state = loadSorts()[from];
+  if (state) saveSort(to, state, 'original');
 }
 
 /** El orden guardado para la lista `key` (o el habitual si no hay ninguno o ya no se ofrece). */

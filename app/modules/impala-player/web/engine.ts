@@ -10,6 +10,10 @@ import { prefs, tuningFor, updatePrefs } from './prefs';
  * inmediato y el crossfade no necesita relevo: al terminar el fundido, simplemente se intercambian.
  */
 
+/** El mismo que en ../index.ts (no se importa: cargaría el módulo de Android). */
+export const PENDING_URL = 'impala-yt://audio/';
+const isPending = (track: NativeTrack | null) => !!track?.url.startsWith(PENDING_URL);
+
 const PROGRESS_MS = 500;
 const TICK_MS = 50;
 /** «Anterior» reinicia la canción si ya pasaron 3 s (como ExoPlayer y Apple Music). */
@@ -163,7 +167,9 @@ function load(deck: Deck, track: NativeTrack, positionMs = 0, reload = false) {
   if (deck.key !== key || reload) {
     deck.key = key;
     deck.waiting = true;
-    deck.audio.src = track.url;
+    // Aún sin enlace: se queda «cargando» hasta reloadTrack.
+    if (isPending(track)) deck.audio.removeAttribute('src');
+    else deck.audio.src = track.url;
     deck.audio.load();
   }
   if (positionMs > 0) deck.audio.currentTime = positionMs / 1000;
@@ -188,6 +194,7 @@ function setGain(deck: Deck, value: number) {
 }
 
 async function playDeck(deck: Deck) {
+  if (isPending(deck.track)) return;
   ensureGraph();
   await resumeAudio();
   try {
@@ -623,6 +630,19 @@ export async function removeTrack(i: number) {
   afterQueueEdit();
 }
 
+export async function removeTracks(from: number, count: number) {
+  if (from < 0 || count <= 0 || from + count > queue.length) return;
+  queue.splice(from, count);
+  if (queue.length === 0) return stop();
+  if (index >= from + count) {
+    index -= count;
+  } else if (index >= from) {
+    go(Math.min(from, queue.length - 1), 'playlistChanged');
+    return;
+  }
+  afterQueueEdit();
+}
+
 export async function setUpcomingOrder(order: number[]) {
   const start = index + 1;
   const upcoming = queue.slice(start);
@@ -642,6 +662,7 @@ export async function reloadTrack(track: NativeTrack) {
   if (other().track?.id === track.id) other().key = '';
   if (reloadedCurrent) {
     cancelFade();
+    errored = false;
     const deck = current();
     const position = deck.audio.currentTime * 1000;
     load(deck, track, position, true);
@@ -649,6 +670,18 @@ export async function reloadTrack(track: NativeTrack) {
   }
   prepareNext();
   emitState();
+}
+
+export async function replaceTrack(id: string, track: NativeTrack) {
+  const deck = current();
+  const stuck = queue[index]?.id === id && (errored || isPending(deck.track));
+  queue = queue.map((t, i) => (t.id === id && (i !== index || stuck) ? track : t));
+  if (stuck) {
+    errored = false;
+    load(deck, track, deck.audio.currentTime * 1000, true);
+    if (playWhenReady) void playDeck(deck);
+  }
+  afterQueueEdit();
 }
 
 export async function stop() {
@@ -666,7 +699,7 @@ export async function stop() {
 }
 
 export async function getQueue() {
-  return queue.map(({ url: _url, ...rest }) => rest);
+  return queue.map((track) => ({ ...track }));
 }
 
 // --- Temporizador de reposo (SleepTimer.kt) ----------------------------------------------------

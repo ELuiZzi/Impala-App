@@ -1,5 +1,6 @@
 import { useAuth } from '@/auth/session';
 import type { Session } from '@/api/subsonic';
+import { withOnline } from '@/online/source';
 import { localSource } from './local';
 import { serverSession, SubsonicSource } from './subsonic';
 import type { MusicSource } from './types';
@@ -12,7 +13,7 @@ export { DeleteCancelledError } from './errors';
 let cached: { session: Session; source: SubsonicSource } | null = null;
 
 function serverSource(session: Session): MusicSource {
-  if (cached?.session !== session) cached = { session, source: new SubsonicSource(session) };
+  if (cached?.session !== session) cached = { session, source: withOnline(new SubsonicSource(session)) };
   return cached.source;
 }
 

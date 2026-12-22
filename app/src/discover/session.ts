@@ -1,12 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import ImpalaPlayer from '../../modules/impala-player';
-import { ensureInLibrary, youtubePreviewSource } from '@/api/youtube';
+import { YOUTUBE_BLOCKED_TEXT, youtubeBlocked, youtubePreviewSource } from '@/api/youtube';
 import type { YoutubeResult } from '@/api/ytmusic';
 import { showToast } from '@/components/Toast';
 import { showSheet } from '@/components/sheets/store';
-import { DEVICE } from '@/components/device';
-import { setFavorite } from '@/library/favorites';
+import { favoriteResult, savableSong } from '@/online/save';
 import { getPreview, startPreview, stopPreview, subscribePreview, togglePreviewPause } from '@/player/preview';
 import { playerState } from '@/player/store';
 import { playableUrl } from '@/platform/remoteAudio';
@@ -145,6 +144,8 @@ const audioOf = (source: MusicSource, t: DiscoverTrack) => youtubePreviewSource(
 function prefetch(source: MusicSource, t: DiscoverTrack | undefined, audio = true) {
   if (!t) return;
   const part = partOf(t);
+  // Con YouTube frenando la conexión, adelantar canciones solo alarga el bloqueo.
+  if (youtubeBlocked()) return;
   // La URL queda en la caché de youtube.ts (10 min) y, con `audio`, también unos segundos desde el coro (en la caché
   // de la vista previa): al deslizar a esta canción suena al instante.
   const url = audioOf(source, t).direct(false);
@@ -194,7 +195,10 @@ function watch() {
       errorTimer = setTimeout(() => {
         errorTimer = null;
         if (getPreview().status !== 'error' || currentTrack()?.videoId !== t.videoId || !focused) return;
-        if (++failures >= MAX_FAILURES) return showToast('No se pudo reproducir. Revisa tu conexión y toca para reintentar.', 'cloud-offline-outline');
+        if (++failures >= MAX_FAILURES) {
+          const text = youtubeBlocked() ? YOUTUBE_BLOCKED_TEXT : 'No se pudo reproducir. Revisa tu conexión y toca para reintentar.';
+          return showToast(text, 'cloud-offline-outline');
+        }
         void next({ silent: true });
       }, 1200);
     }
@@ -349,7 +353,7 @@ const toResult = (t: DiscoverTrack): YoutubeResult => ({
   thumbnail: t.thumbnail ?? `https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg`,
 });
 
-/** «Me gusta»: aprende (pasa a ser semilla), la descarga (al teléfono o al servidor) y la marca como favorita. */
+/** «Me gusta»: aprende (pasa a ser semilla), la guarda en favoritas (sin descargarla). */
 export function like() {
   const t = currentTrack();
   if (!t || !engine) return;
@@ -358,20 +362,15 @@ export function like() {
   engine.engine.feedback(t, 'like');
   save();
   set({ liked: { ...state.liked, [t.videoId]: true } });
-  const where = source.kind === 'local' ? `el ${DEVICE}` : 'el servidor';
-  showToast(`«${t.title}» se guardará en tus favoritas (descargando en ${where})`, 'star');
-  ensureInLibrary(source, toResult(t))
-    .then((song) => setFavorite(source, song, true))
-    .then(() => showToast(`«${t.title}» está en tus favoritas`, 'star'))
-    .catch((err) => showToast(err instanceof Error ? err.message : 'No se pudo guardar', 'alert-circle-outline'));
+  favoriteResult(source, toResult(t)).catch((err) => showToast(err instanceof Error ? err.message : 'No se pudo guardar', 'alert-circle-outline'));
 }
 
-/** «+»: a una playlist (primero se descarga). */
+/** «+»: a una playlist (sin descargarla). */
 export function addToPlaylist() {
   const t = currentTrack();
   if (!t || !engine) return;
   const { source } = engine;
-  showSheet({ kind: 'playlistPicker', songs: [], pending: { title: t.title, resolve: async () => [await ensureInLibrary(source, toResult(t))] } });
+  showSheet({ kind: 'playlistPicker', songs: [], pending: { id: `yt:${t.videoId}`, title: t.title, resolve: async () => [await savableSong(source, toResult(t))] } });
 }
 
 /** Olvidar lo aprendido (y lo mostrado en esta sesión). */

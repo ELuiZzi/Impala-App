@@ -4,6 +4,7 @@ import type { PreviewSource } from '@/player/preview';
 import { serverSession, sourceKey, useMaybeServerSession, useSource, type MusicSource, type Song } from '@/sources';
 import { SubsonicSource } from '@/sources/subsonic';
 import { audioStream, resetVisitor, setAudioClient, warmUp, type InnertubeClient } from './innertube';
+import { replaceSaved } from '@/online/replace';
 import { invalidateLibrary, queryClient } from './queryClient';
 import { fetchWithTimeout, request, uploaderUrl, type Session } from './subsonic';
 import { cancelLocal, enqueueLocal, useLocalYoutubeJobs, waitForLocalJob, type LocalDownloadItem } from './youtubeLocal';
@@ -77,6 +78,14 @@ function syncAudioClient(session: Session | null, force = false): Promise<void> 
   return promise;
 }
 
+/** Hasta cuándo se considera que YouTube está frenando esta conexión (tras un «confirma que no eres un bot»). */
+const BLOCKED_MS = 2 * 60_000;
+let blockedUntil = 0;
+
+/** YouTube está pidiendo confirmar que no eres un bot: para decirlo tal cual y no adelantar canciones mientras dure. */
+export const youtubeBlocked = () => Date.now() < blockedUntil;
+export const YOUTUBE_BLOCKED_TEXT = 'YouTube está limitando tu conexión por ahora. Prueba más tarde.';
+
 /** Audio ya resuelto por el teléfono: vale horas, pero solo para su IP; se reutiliza un rato. */
 const AUDIO_CACHE_MS = 10 * 60_000;
 const audioCache = new Map<string, { url: string; until: number }>();
@@ -93,7 +102,11 @@ export function youtubePreviewSource(session: Session | null, videoId: string): 
       if (!retry && cached && cached.until > Date.now()) return cached.url;
       // El audio no sonó: con otra identidad (YouTube a veces exige PO token a un visitante concreto).
       if (retry) resetVisitor();
-      const { url, expiresAt } = await audioStream(videoId);
+      const { url, expiresAt } = await audioStream(videoId).catch((err) => {
+        if (/not a bot/i.test(err instanceof Error ? err.message : '')) blockedUntil = Date.now() + BLOCKED_MS;
+        throw err;
+      });
+      blockedUntil = 0;
       audioCache.set(videoId, { url, until: Math.min(expiresAt - 60_000, Date.now() + AUDIO_CACHE_MS) });
       return url;
     },
@@ -236,7 +249,7 @@ export const resizeYoutubeThumbnail = (url: string | null, size: number) => url?
 export const isActive = (j: YoutubeJob) => j.status === 'queued' || j.status === 'downloading' || j.status === 'processing';
 
 /** Una canción suelta para la cola local: los tags salen del resultado (título y artista ya limpios). */
-const localItem = (r: YoutubeResult): LocalDownloadItem => ({
+export const localItem = (r: YoutubeResult): LocalDownloadItem => ({
   videoId: r.id,
   title: r.title,
   artist: r.artist,
@@ -244,6 +257,30 @@ const localItem = (r: YoutubeResult): LocalDownloadItem => ({
   durationSec: r.durationSec,
   cover: r.thumbnail,
 });
+
+/** Las descargas del servidor: se consultan cada 1,5 s mientras haya alguna activa. */
+export const downloadsQuery = (source: MusicSource, session: Session | null) => ({
+  queryKey: sourceKey(source, 'youtube', 'downloads'),
+  queryFn: () => request<{ jobs: YoutubeJob[] }>(youtubeUrl(session!, 'downloads')).then((r) => r.jobs),
+  enabled: !!session,
+  refetchInterval: (q: { state: { data?: YoutubeJob[] } }) => (q.state.data?.some(isActive) ? POLL_MS : false as const),
+  staleTime: 0,
+});
+
+/** Pide al servidor varias canciones sueltas en tanda (como mucho 100). */
+export const requestDownloads = (session: Session, results: YoutubeResult[]) =>
+  request(youtubeUrl(session, 'downloads'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: results.map((r) => ({ id: r.id, title: r.title, artist: r.artist })) }),
+  });
+
+/** La canción de una descarga terminada, o null si Navidrome aún no la indexó. */
+export async function downloadedSong(session: Session, jobId: string): Promise<Song | null> {
+  const res = await fetchWithTimeout(youtubeUrl(session, `downloads/${encodeURIComponent(jobId)}/song`), {}, 15_000);
+  if (res.status !== 200) return null;
+  return ((await res.json()) as { song?: Song }).song ?? null;
+}
 
 /**
  * Descargas en curso y recientes. Con un servidor se consultan cada 1,5 s mientras haya alguna activa; en
@@ -254,13 +291,7 @@ export function useYoutubeDownloads() {
   const maybeSession = useMaybeServerSession();
   const localJobs = useLocalYoutubeJobs();
   const local = source.kind === 'local';
-  const downloads = useQuery({
-    queryKey: sourceKey(source, 'youtube', 'downloads'),
-    queryFn: () => request<{ jobs: YoutubeJob[] }>(youtubeUrl(maybeSession!, 'downloads')).then((r) => r.jobs),
-    enabled: !!maybeSession,
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? POLL_MS : false),
-    staleTime: 0,
-  });
+  const downloads = useQuery(downloadsQuery(source, maybeSession));
 
   // Cuando una descarga termina, la biblioteca la incorpora tras el escaneo de Navidrome.
   const seenDone = useRef<Set<string> | null>(null);
@@ -328,12 +359,7 @@ export function useYoutubeDownloads() {
   async function startMany(results: YoutubeResult[]) {
     if (results.length === 0) return;
     if (local) return void enqueueLocal(results.map(localItem));
-    const session = server();
-    await request(youtubeUrl(session, 'downloads'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: results.map((r) => ({ id: r.id, title: r.title, artist: r.artist })) }),
-    });
+    await requestDownloads(server(), results);
     await downloads.refetch();
   }
 
@@ -395,7 +421,13 @@ export function ensureInLibrary(source: MusicSource, result: YoutubeResult): Pro
       await new Promise((r) => setTimeout(r, RESOLVE_POLL_MS));
     }
     throw new Error('La descarga está tardando demasiado; inténtalo más tarde');
-  })().finally(() => resolving.delete(result.id));
+  })()
+    .then(async (song) => {
+      // Si estaba guardada sin descargar, la copia ocupa su lugar.
+      await replaceSaved(source, `yt:${result.id}`, song).catch((e) => console.warn('No se pudo cambiar la guardada por la descargada', e));
+      return song;
+    })
+    .finally(() => resolving.delete(result.id));
   resolving.set(result.id, promise);
   return promise;
 }

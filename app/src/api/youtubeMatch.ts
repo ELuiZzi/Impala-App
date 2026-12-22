@@ -58,6 +58,8 @@ export function matchSong(songs: Song[], result: Pick<YoutubeResult, 'title' | '
   const artists = artistsOf(result.artist, result.title);
   return (
     songs.find((song) => {
+      // Guardada sin descargar: no es una copia tuya.
+      if (song.id?.startsWith('yt:')) return false;
       if (coreTitle(song.title) !== title || versionOf(song.title) !== version) return false;
       if (!sameArtists(artists, artistsOf(song.artist, song.title))) return false;
       return !result.durationSec || !song.duration || Math.abs(song.duration - result.durationSec) <= 5;

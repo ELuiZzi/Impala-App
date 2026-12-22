@@ -3,6 +3,12 @@ import { NativeModule, requireNativeModule } from 'expo';
 export type PlaybackState = 'idle' | 'buffering' | 'ready' | 'ended';
 export type RepeatMode = 'off' | 'one' | 'all';
 
+/**
+ * Enlace provisional de una canción guardada sin descargar: el reproductor se queda cargando en ella (sin error)
+ * hasta que reloadTrack ponga el de verdad.
+ */
+export const PENDING_URL = 'impala-yt://audio/';
+
 export type NativeTrack = {
   id: string;
   url: string;
@@ -108,18 +114,16 @@ declare class ImpalaPlayerModule extends NativeModule<Events> {
   /** Se aplica al instante; con songId solo para esa canción, sin él como ajuste global. */
   setPlaybackTuning(songId: string | null, speed: number, semitones: number, vinyl: boolean, reverb: number): void;
   clearSongTuning(songId: string): void;
-  isTailscaleInstalled(): boolean;
-  /** Si Impala enciende Tailscale al abrirse y lo apaga al cerrarse (por defecto, sí). */
-  getManageTailscale(): boolean;
-  setManageTailscale(enabled: boolean): void;
-  /** Llamar al pasar a primer plano: enciende Tailscale si Impala lo gestiona. Devuelve si la VPN ya estaba activa. */
-  onAppForeground(): boolean;
   /** Inserta en `index` (-1 = al final). Si la cola está vacía, la crea sin empezar a sonar. */
   insertTracks(tracks: NativeTrack[], index: number): Promise<void>;
   moveTrack(from: number, to: number): Promise<void>;
   /** Vuelve a abrir las pistas con el id de `track` (el archivo cambió): la actual sigue en su posición. */
   reloadTrack(track: NativeTrack): Promise<void>;
+  /** Las copias de `id` en la cola pasan a ser `track`; la que suena no se toca, salvo que esperara audio o hubiera fallado. */
+  replaceTrack(id: string, track: NativeTrack): Promise<void>;
   removeTrack(index: number): Promise<void>;
+  /** Quita `count` pistas seguidas; si la actual es una de ellas, suena la que queda en su lugar. */
+  removeTracks(from: number, count: number): Promise<void>;
   /** `order`: índices actuales de las pistas posteriores a la actual, en el nuevo orden. */
   setUpcomingOrder(order: number[]): Promise<void>;
   stop(): Promise<void>;
@@ -156,7 +160,7 @@ declare class ImpalaPlayerModule extends NativeModule<Events> {
    */
   easeInTuning(songId: string): Promise<void>;
   getState(): Promise<StateEvent>;
-  getQueue(): Promise<Omit<NativeTrack, 'url'>[]>;
+  getQueue(): Promise<(Omit<NativeTrack, 'url'> & { url?: string })[]>;
   /** Síncrono: estado de la red activa (a través de la VPN de Tailscale). */
   getNetworkInfo(): NetworkInfo;
   /** MD5 en hexadecimal de un archivo file:// o content://, calculado fuera del hilo de JS. */

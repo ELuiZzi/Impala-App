@@ -71,20 +71,14 @@ class PlaybackService : MediaSessionService() {
       .setWakeMode(C.WAKE_MODE_NETWORK)  // sigue descargando con la pantalla apagada
       .build()
 
+    player.addListener(skipPendingWithoutApp(player))
+
     val booster = VolumeBooster(this).also { this.booster = it }
     booster.attach(player)
     val tuning = PlaybackTuning(this).also { this.tuning = it }
     tuning.attach(player, renderers.reverb)
     SleepTimer.attach(player)
     GymRamp.attach(player)
-
-    // Reanudar desde la notificación o Bluetooth con la app cerrada: la VPN pudo haberse apagado.
-    player.addListener(object : Player.Listener {
-      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        Tailscale.playbackActive = playWhenReady
-        if (playWhenReady) Tailscale.connect(this@PlaybackService)
-      }
-    })
 
     // El fader del crossfade no pide foco de audio: lo gestiona el reproductor principal, y si
     // este pausa (llamada, audífonos desconectados) el fundido se cancela.
@@ -118,6 +112,19 @@ class PlaybackService : MediaSessionService() {
       .setSessionExtras(Bundle().apply { putBoolean(EXTRA_SHUFFLE, shuffle) })
       .apply { openApp?.let { setSessionActivity(it) } }
       .build()
+  }
+
+  /**
+   * Las canciones guardadas sin descargar necesitan que la app pida su audio. Si la app ya no está (la música sigue
+   * sonando en el servicio), se saltan en vez de quedarse cargando para siempre.
+   */
+  private fun skipPendingWithoutApp(player: Player) = object : Player.Listener {
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+      if (appController != null || mediaItem?.localConfiguration?.uri?.scheme != StreamCache.PENDING_SCHEME) return
+      val ready = (player.currentMediaItemIndex + 1 until player.mediaItemCount)
+        .firstOrNull { player.getMediaItemAt(it).localConfiguration?.uri?.scheme != StreamCache.PENDING_SCHEME }
+      if (ready != null) player.seekToDefaultPosition(ready) else player.pause()
+    }
   }
 
   /** Botón de aleatorio de la notificación y la pantalla de bloqueo; el icono indica el modo actual. */
@@ -224,20 +231,16 @@ class PlaybackService : MediaSessionService() {
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
   /**
-   * Al cerrar la app desde recientes sin estar reproduciendo, no dejamos el servicio vivo. Si Impala
-   * gestiona Tailscale, cerrar apaga la VPN (SessionWatchService), así que también se detiene la música.
+   * Al cerrar la app desde recientes sin estar reproduciendo, no dejamos el servicio vivo (si suena, sigue).
    */
   override fun onTaskRemoved(rootIntent: Intent?) {
     val player = session?.player
-    val managesVpn = Tailscale.isManaged(this) && Tailscale.isInstalled(this)
-    if (player == null || !player.playWhenReady || player.mediaItemCount == 0 || managesVpn) {
+    if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
       // stopSelf() no basta: el MediaController de la app sigue enlazado y mantendría vivo el
       // servicio (y su notificación). Liberar la sesión lo desconecta; la app reconecta al volver.
       releaseAll()
       stopSelf()
     }
-    // El vigilante también lo hace, pero Android pudo haberlo detenido si la app estuvo minimizada.
-    if (managesVpn) Tailscale.disconnect(this)
   }
 
   override fun onDestroy() {
@@ -253,7 +256,6 @@ class PlaybackService : MediaSessionService() {
     booster = null
     tuning?.release()
     tuning = null
-    Tailscale.playbackActive = false
     session?.run {
       SleepTimer.detach(player)
       GymRamp.detach(player)

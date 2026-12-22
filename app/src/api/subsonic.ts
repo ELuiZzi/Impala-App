@@ -125,12 +125,27 @@ export function coverArtUrl(session: Session, coverArt: string | undefined, size
   return coverArt ? buildUrl(session, 'getCoverArt', { id: coverArt, size }) : undefined;
 }
 
+/**
+ * Con cientos de canciones (crear o reordenar una playlist grande) la dirección sería demasiado larga para muchos
+ * servidores: los parámetros van entonces en el cuerpo (extensión formPost de OpenSubsonic; Navidrome la admite).
+ */
+const MAX_URL = 4000;
+
 async function call<T>(session: Session, endpoint: string, params?: Params): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(buildUrl(session, endpoint, params));
+    const url = buildUrl(session, endpoint, params);
+    const cut = url.indexOf('?');
+    res =
+      url.length <= MAX_URL
+        ? await fetch(url)
+        : await fetch(url.slice(0, cut), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: url.slice(cut + 1),
+          });
   } catch {
-    throw new SubsonicError('No se pudo conectar con el servidor. ¿Está activo Tailscale?');
+    throw new SubsonicError('No se pudo conectar con el servidor. Revisa tu conexión.');
   }
   if (!res.ok) throw new SubsonicError(`El servidor respondió HTTP ${res.status}`);
 

@@ -50,14 +50,11 @@ export default function AjustesScreen() {
   const desktop = useDesktop();
   const [crossfadeMs, setCrossfadeMs] = useState(() => ImpalaPlayer.getCrossfadeMs());
   const [boostDb, setBoostDb] = useState(getVolumeBoostDb);
-  const [manageTailscale, setManageTailscale] = useState(() => ImpalaPlayer.getManageTailscale());
   const [gym, setGym] = useState(getGymSettings);
   const updateGym = (next: GymSettings) => {
     setGymSettings(next);
     setGym(next);
   };
-  const tailscaleInstalled = ImpalaPlayer.isTailscaleInstalled();
-  const accent = useThemeColor('accent');
   const offlineIndex = useOffline((s) => s.index);
   const downloadedCount = Object.keys(offlineIndex.songs).length;
   const network = ImpalaPlayer.getNetworkInfo();
@@ -120,14 +117,7 @@ export default function AjustesScreen() {
           <DownloadFolder />
         </>
       ) : (
-        <Group
-          title={source.label}
-          footer={
-            tailscaleInstalled
-              ? undefined
-              : 'Tailscale es opcional: solo hace falta si tu servidor está en una red de Tailscale (dirección .ts.net).'
-          }
-        >
+        <Group title={source.label}>
           <Item label="Estado" value={status} />
           {source.details.map((d) => <Item key={d.label} label={d.label} value={d.value} />)}
           <Item label="Versión" value={version} />
@@ -246,26 +236,6 @@ export default function AjustesScreen() {
           onSelect={(minutes) => updateGym({ ...gym, minutes })}
         />
       </Group>
-
-      {tailscaleInstalled && !local && (
-        <Group
-          title="Tailscale (opcional)"
-          footer="Para servidores en tu red de Tailscale. Impala enciende la VPN al abrirse y la apaga al cerrarla, o al quedar minimizada sin reproducir. Mientras suena música sigue encendida."
-        >
-          <View className="flex-row items-center justify-between ml-4 pr-4 py-2">
-            <Text className="text-foreground text-base flex-1">Encender y apagar automáticamente</Text>
-            <Switch
-              value={manageTailscale}
-              trackColor={{ true: accent }}
-              thumbColor="#ffffff"
-              onValueChange={(v) => {
-                ImpalaPlayer.setManageTailscale(v);
-                setManageTailscale(v);
-              }}
-            />
-          </View>
-        </Group>
-      )}
 
       {source.capabilities.offlineDownloads && (
         <Group title="Descargas" footer={Paths.availableDiskSpace > 0 ? `Espacio libre en el ${DEVICE}: ${formatBytes(Paths.availableDiskSpace)}` : undefined}>

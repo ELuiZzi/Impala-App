@@ -16,8 +16,8 @@ export type SheetState =
   | {
       kind: 'playlistPicker';
       songs: Song[];
-      /** Canción que aún se está descargando (resultado de YouTube): se añade cuando esté en la biblioteca. */
-      pending?: { title: string; resolve: () => Promise<Song[]> };
+      /** Resultado de YouTube: `id` es el que tendrá guardada sin descargar; `resolve`, tu copia si ya la tienes. */
+      pending?: { id: string; title: string; resolve: () => Promise<Song[]> };
     }
   | {
       /** Orden de una lista: hoja flotante a media pantalla; los cambios se aplican al momento. */

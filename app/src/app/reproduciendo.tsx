@@ -66,7 +66,7 @@ export default function ReproduciendoScreen() {
   const { width, height } = useWindowDimensions();
   const desktop = useDesktop();
   const song = usePlayer(currentSong);
-  const wantsToPlay = usePlayer((s) => s.playWhenReady);
+  const wantsToPlay = usePlayer((s) => s.playWhenReady && s.playbackState !== 'ended');
   const buffering = usePlayer((s) => s.playbackState === 'buffering');
   const positionMs = usePlayer((s) => s.positionMs);
   const bufferedMs = usePlayer((s) => s.bufferedMs);
@@ -190,7 +190,7 @@ export default function ReproduciendoScreen() {
     extra: gestureMode ? [artDismissPan] : [],
     onDoubleTap: () => {
       const videoId = youtubeVideoId(song?.id);
-      if (song && videoId) favoriteYoutubeSong(source, song, videoId);
+      if (song && videoId) !favorite && favoriteYoutubeSong(source, song, videoId, false);
       else if (song && !favorite && !isExternalId(song.id)) setFavorite(source, song, true).catch(() => {});
     },
     onLongPress: openModes,
@@ -274,11 +274,11 @@ export default function ReproduciendoScreen() {
             <Ionicons name="arrow-down-circle-outline" size={21} color="white" />
           </Pressable>
         )}
-        {/* Canciones de YouTube también (salvo episodios): la estrella la descarga y la marca. */}
+        {/* Canciones de YouTube también (salvo episodios): la estrella la guarda sin descargarla. */}
         {(!external || youtubeId) && (
           <>
             <Pressable
-              onPress={() => (youtubeId ? favoriteYoutubeSong(source, song, youtubeId) : toggleFavorite(source, song).catch(() => {}))}
+              onPress={() => (youtubeId ? favoriteYoutubeSong(source, song, youtubeId, favorite) : toggleFavorite(source, song).catch(() => {}))}
               hitSlop={12}
               className="ml-3 w-9 h-9 rounded-full bg-white/15 items-center justify-center active:opacity-50"
               accessibilityLabel={favorite ? 'Quitar de favoritas' : 'Marcar como favorita'}

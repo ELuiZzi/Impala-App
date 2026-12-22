@@ -108,7 +108,7 @@ export default function LoginScreen() {
         </Pressable>
 
         <Text className="text-muted text-xs text-center mt-6">
-          La dirección https de tu Navidrome: de Tailscale (opcional) o pública.
+          La dirección https de tu servidor Navidrome.
         </Text>
         <Text className="text-muted text-xs text-center mt-2">
           La contraseña no se guarda: solo un token derivado, cifrado en el dispositivo.

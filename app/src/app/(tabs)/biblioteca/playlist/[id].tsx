@@ -10,6 +10,7 @@ import { useSource, type PlaylistWithSongs, type Song } from '@/sources';
 import { Artwork } from '@/components/Artwork';
 import { CollectionHeader } from '@/components/CollectionHeader';
 import { PlayButtons } from '@/components/PlayButtons';
+import { SavedBar } from '@/components/SavedBar';
 import { PlaylistArt, SongRow } from '@/components/rows';
 import { openSortSheet, PLAYLIST_SORTS, SongFilterBar, useSongFilter } from '@/components/SongFilter';
 import { openSongActions } from '@/components/sheets/songActions';
@@ -18,9 +19,11 @@ import { EmptyState, ErrorState, Loading } from '@/components/states';
 import { artistName, formatTotalDuration, songCount, useThemeColor } from '@/components/theme';
 import { showToast } from '@/components/Toast';
 import { getCoverStyle, setCoverStyle } from '@/library/coverStyles';
+import { duplicatePlaylist } from '@/library/duplicate';
 import { isFavoritesPlaylist } from '@/library/favorites';
 import { FAVORITES_PIN, pin, unpin, usePins } from '@/library/pins';
 import { downloadSongs } from '@/offline/store';
+import { downloadSaved } from '@/online/downloads';
 import { getGymRamp, getGymSettings, startGymRamp, stopGymRamp } from '@/player/gym';
 import { isPlaying, playSongs } from '@/player/store';
 import { ListMarquee, Marquee } from '@/components/Marquee';
@@ -72,8 +75,9 @@ function ViewMode({ playlist: p, onEdit }: { playlist: PlaylistWithSongs; onEdit
           ? { label: 'Dejar de fijar en Biblioteca', icon: 'pin-outline', onPress: () => (closeSheet(), unpin(pinKey)) }
           : { label: 'Fijar en Biblioteca', icon: 'pin', onPress: () => (closeSheet(), pin(pinKey)) },
         ...(source.capabilities.offlineDownloads
-          ? [{ label: 'Descargar playlist', icon: 'arrow-down-circle-outline' as const, onPress: () => (closeSheet(), downloadSongs(source, songs)) }]
+          ? [{ label: 'Descargar playlist', icon: 'arrow-down-circle-outline' as const, onPress: () => (closeSheet(), downloadSongs(source, songs), void downloadSaved(source, songs)) }]
           : []),
+        ...(songs.length > 0 ? [{ label: 'Duplicar playlist', icon: 'copy-outline' as const, onPress: () => duplicatePlaylist(source, p) }] : []),
         ...(favorites ? [] : managedOptions()),
       ],
     });
@@ -153,6 +157,7 @@ function ViewMode({ playlist: p, onEdit }: { playlist: PlaylistWithSongs; onEdit
             }
           />
           <PlayButtons songs={shown} />
+          <SavedBar songs={songs} />
           {songs.length > 0 && <SongFilterBar filter={filter} />}
         </View>
       }

@@ -13,6 +13,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
+import java.io.InterruptedIOException
 
 /**
  * Caché en disco de lo que se descarga del servidor, compartida por el reproductor principal y el
@@ -71,6 +72,7 @@ internal object StreamCache {
     }
 
     override fun open(dataSpec: DataSpec): Long {
+      if (dataSpec.uri.scheme == PENDING_SCHEME) waitUntilCancelled()
       val source = when {
         dataSpec.uri.fragment == EPISODE_FRAGMENT -> episode
         cacheable(dataSpec.uri) -> cached
@@ -102,6 +104,21 @@ internal object StreamCache {
    */
   private fun cacheable(uri: Uri): Boolean =
     uri.getQueryParameter("format") == "raw" || uri.host?.endsWith(".googlevideo.com") == true
+
+  /**
+   * Canción guardada sin descargar cuyo audio la app aún está pidiendo: se queda cargando hasta que la app ponga el
+   * enlace de verdad (reloadTrack) o la quite de la cola; ambas cosas cancelan la carga, que interrumpe este hilo.
+   * Fallar aquí no serviría: ExoPlayer adelanta la carga de la siguiente y su error cortaría el final de la que suena.
+   */
+  const val PENDING_SCHEME = "impala-yt"
+
+  private fun waitUntilCancelled(): Nothing {
+    try {
+      while (true) Thread.sleep(60_000)
+    } catch (e: InterruptedException) {
+      throw InterruptedIOException()
+    }
+  }
 
   /**
    * Marca que la app pone a los enlaces de los episodios (no se envía al servidor): el reproductor los lee de la

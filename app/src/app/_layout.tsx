@@ -18,8 +18,10 @@ import { UpdateDialog } from '@/components/UpdateDialog';
 import { touchFocusHandlers } from '@/components/touchFocus';
 import { useThemeColor } from '@/components/theme';
 import { syncFavoritesPlaylist } from '@/library/favorites';
-import { setTailscaleEnabled, startTailscaleLifecycle } from '@/net/tailscale';
 import { loadOffline } from '@/offline/store';
+import { startSavedDownloads } from '@/online/downloads';
+import { startOnlineQueue } from '@/player/onlineQueue';
+import { restoreSavedQueue, startQueueSaving } from '@/player/resume';
 import { initPlayer, resetPlayer, syncPlayer } from '@/player/store';
 import { maybeServerSession, useMaybeSource, type MusicSource } from '@/sources';
 import { checkSubscriptions, scheduleBackgroundChecks, startForegroundChecks } from '@/subscriptions/background';
@@ -31,8 +33,6 @@ import { checkAudioPermission, useAudioPermission } from '@/sources/permission';
 
 // El índice de descargas se lee una vez al arrancar (también sin conexión).
 loadOffline();
-// Enciende Tailscale cada vez que la app vuelve a primer plano (solo con el servidor propio).
-startTailscaleLifecycle();
 
 export default function RootLayout() {
   return (
@@ -80,10 +80,14 @@ function RootStack() {
     if (isLoading || !source) return;
     const previous = previousSource.current;
     previousSource.current = source;
-    setTailscaleEnabled(source.kind === 'subsonic');
     void (async () => {
       if (previous && previous !== source) await resetPlayer();
       await initPlayer(source);
+      // Sin nada sonando: la cola que había al cerrar la app, en pausa, para seguir donde iba.
+      startOnlineQueue(source);
+      startSavedDownloads(source);
+      startQueueSaving(source);
+      restoreSavedQueue();
       // Episodios de las suscripciones: guardar dónde se quedó cada uno (y el servidor, si hay, para su audio;
       // en modo local no hay: maybeServerSession da null en vez de lanzar un error).
       setEpisodeSession(maybeServerSession(source));
@@ -125,7 +129,8 @@ function RootStack() {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
       if (s !== 'active') return;
-      syncPlayer();
+      // Si Android liberó el reproductor mientras tanto, vuelve la cola guardada.
+      void syncPlayer().then(restoreSavedQueue);
       void checkSubscriptions({ notify: false });
       // Pudo dar (o quitar) el permiso desde los ajustes de Android.
       void checkAudioPermission();

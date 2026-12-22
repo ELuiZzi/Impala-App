@@ -1,5 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import { useSyncExternalStore } from 'react';
+import { isYoutubeId } from '@/player/store';
 import { localSource } from '@/sources/local';
 import { localData } from '@/sources/localData';
 import type { ImportJob, ImportTrack } from './applemusic';
@@ -323,7 +324,7 @@ async function analyze(job: Job) {
   // 1. En el teléfono: búsqueda por el título "limpio" y emparejado por título, artista y duración.
   for (const track of job.tracks) {
     const { songs } = await localSource.search(coreTitle(track.title) || track.title, { songCount: 30, albumCount: 0, artistCount: 0 });
-    const found = bestMatch(track, songs.map((s) => ({ ...s, title: s.title, artist: s.artist ?? null, album: s.album ?? null, durationSec: s.duration ?? null })));
+    const found = bestMatch(track, songs.filter((s) => !isYoutubeId(s.id)).map((s) => ({ ...s, title: s.title, artist: s.artist ?? null, album: s.album ?? null, durationSec: s.duration ?? null })));
     if (found) Object.assign(track, { state: 'library', match: { source: 'library', songId: found.id, title: found.title, artist: found.artist ?? null } });
     job.progress = (track.index + 1) / total;
   }

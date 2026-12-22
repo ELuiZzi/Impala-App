@@ -307,6 +307,17 @@ test('vista previa: reenvía el audio con Range y renueva la URL si caducó', as
   await assert.rejects(yt.streamPreview('--exec=rm', { headers: {} }, fakeResponse()), { status: 400 });
 });
 
+test('vista previa: con el control anti-bots responde 429 y no insiste con YouTube', async () => {
+  botFailures = 1;
+  const yt = youtube();
+  const before = calls.length;
+  const ask = () => yt.streamPreview('botbotbotbo', { headers: {} }, fakeResponse());
+  await Promise.all([assert.rejects(ask(), { status: 429 }), assert.rejects(ask(), { status: 429 })]);
+  await assert.rejects(ask(), { status: 429 });
+  assert.equal(calls.length - before, 1, 'una sola petición a YouTube');
+  botFailures = 0;
+});
+
 /** Respuesta de Express mínima que acumula lo escrito. */
 function fakeResponse() {
   const res = new PassThrough();

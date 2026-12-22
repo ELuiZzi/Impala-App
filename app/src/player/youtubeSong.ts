@@ -1,10 +1,11 @@
 import { router } from 'expo-router';
 import ImpalaPlayer from '../../modules/impala-player';
-import { ensureInLibrary, youtubePreviewSource } from '@/api/youtube';
+import { ensureInLibrary, YOUTUBE_BLOCKED_TEXT, youtubeBlocked, youtubePreviewSource } from '@/api/youtube';
 import type { YoutubeResult } from '@/api/ytmusic';
 import { DEVICE } from '@/components/device';
 import { showToast } from '@/components/Toast';
 import { setFavorite } from '@/library/favorites';
+import { favoriteResult } from '@/online/save';
 import { playableUrl } from '@/platform/remoteAudio';
 import { maybeServerSession, type MusicSource, type Song } from '@/sources';
 import { previewUrlOf } from './preview';
@@ -23,7 +24,7 @@ export async function playYoutubeSong(source: MusicSource, result: YoutubeTrack,
   if (previewed) await ImpalaPlayer.easeInTuning(`yt:${result.id}`).catch(() => {});
   const url = previewed ?? (await resolveYoutubeUrl(source, result.id));
   if (!url) {
-    showToast('No se pudo reproducir la canción de YouTube', 'alert-circle-outline');
+    showToast(youtubeBlocked() ? YOUTUBE_BLOCKED_TEXT : 'No se pudo reproducir la canción de YouTube', 'alert-circle-outline');
     return false;
   }
   await playSongs([youtubeSongOf(result, url)], 0, { startPositionMs: positionMs });
@@ -41,6 +42,29 @@ export async function resolveYoutubeUrl(source: MusicSource, videoId: string): P
   } catch (err) {
     audio.onDirectFailed?.(err);
     return audio.server;
+  }
+}
+
+/**
+ * Lo mismo para la cola, sin nadie esperando delante: comprueba que el servidor de verdad entrega el audio (si no, el
+ * fallo llegaría con la canción ya sonando) y no insiste a YouTube mientras frena la conexión. `retry`: el enlace
+ * anterior no sonó.
+ */
+export async function availableYoutubeUrl(source: MusicSource, videoId: string, retry = false): Promise<string | null> {
+  const audio = youtubePreviewSource(maybeServerSession(source), videoId);
+  if (!youtubeBlocked()) {
+    try {
+      return await audio.direct(retry);
+    } catch (err) {
+      audio.onDirectFailed?.(err);
+    }
+  }
+  if (!audio.server) return null;
+  try {
+    const res = await fetch(playableUrl(audio.server), { headers: { Range: 'bytes=0-1' } });
+    return res.ok ? audio.server : null;
+  } catch {
+    return ImpalaPlayer.getNetworkInfo().connected ? audio.server : null;
   }
 }
 
@@ -84,12 +108,9 @@ export function downloadYoutubeSong(source: MusicSource, song: Pick<Song, 'title
     .catch((err) => showToast(err instanceof Error ? err.message : 'No se pudo descargar', 'alert-circle-outline'));
 }
 
-/** Estrella del reproductor con una canción de YouTube: se descarga a la biblioteca y se marca como favorita. */
-export function favoriteYoutubeSong(source: MusicSource, song: Pick<Song, 'title' | 'artist' | 'album' | 'coverArt' | 'duration'>, videoId: string) {
-  const where = source.kind === 'local' ? `el ${DEVICE}` : 'el servidor';
-  showToast(`Descargando «${song.title}» en ${where}; se marcará como favorita al terminar`, 'cloud-download-outline');
-  ensureInLibrary(source, youtubeResultOf(song, videoId))
-    .then((saved) => setFavorite(source, saved, true))
-    .then(() => showToast(`«${song.title}» está en tus favoritas`))
-    .catch((err) => showToast(err instanceof Error ? err.message : 'No se pudo marcar como favorita', 'alert-circle-outline'));
+/** Estrella del reproductor con una canción de YouTube: la marca (sin descargarla) o le quita la marca. */
+export function favoriteYoutubeSong(source: MusicSource, song: Song, videoId: string, favorite: boolean) {
+  (favorite ? setFavorite(source, song, false) : favoriteResult(source, youtubeResultOf(song, videoId))).catch((err) =>
+    showToast(err instanceof Error ? err.message : 'No se pudo marcar como favorita', 'alert-circle-outline'),
+  );
 }

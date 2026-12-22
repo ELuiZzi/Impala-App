@@ -22,6 +22,8 @@ export type {
   TrackChangeEvent,
 } from './index';
 
+export { PENDING_URL } from './web/engine';
+
 /**
  * Reproductor de la app de PC (WebView de Tauri), con la misma API que el módulo de Android
  * (ImpalaPlayerModule.kt): player/store.ts no distingue uno de otro. Ver web/engine.ts.
@@ -42,7 +44,9 @@ const ImpalaPlayer = {
   insertTracks: engine.insertTracks,
   moveTrack: engine.moveTrack,
   reloadTrack: engine.reloadTrack,
+  replaceTrack: engine.replaceTrack,
   removeTrack: engine.removeTrack,
+  removeTracks: engine.removeTracks,
   setUpcomingOrder: engine.setUpcomingOrder,
   stop: engine.stop,
   getState: async () => engine.getState(),
@@ -88,11 +92,6 @@ const ImpalaPlayer = {
   stopEpisodePrefetch: () => {},
   easeInTuning: async (songId: string) => engine.easeInTuning(songId),
 
-  // En PC se usa el cliente de Tailscale de Windows: Impala no lo enciende ni lo apaga.
-  isTailscaleInstalled: () => false,
-  getManageTailscale: () => false,
-  setManageTailscale: () => {},
-  onAppForeground: () => true,
   getNetworkInfo: () => ({ connected: navigator.onLine, metered: false, wifi: true, cellular: false, vpn: false }),
   md5: async (): Promise<string> => {
     throw new Error('md5 no disponible en PC todavía');

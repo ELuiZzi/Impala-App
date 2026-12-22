@@ -107,7 +107,7 @@ let abort: AbortController | null = null;
 export function downloadSongs(s: MusicSource, songs: Song[]) {
   source = s;
   const known = new Set([...Object.keys(state.index.songs), ...state.pending.map((p) => p.id)]);
-  const fresh = songs.filter((song) => !known.has(song.id));
+  const fresh = songs.filter((song) => !known.has(song.id) && !song.id.startsWith('yt:')); // las guardadas sin descargar no están en el servidor
   if (fresh.length === 0) return;
   const errors = { ...state.errors };
   fresh.forEach((song) => delete errors[song.id]);

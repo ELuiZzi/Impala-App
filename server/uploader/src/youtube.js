@@ -34,6 +34,8 @@ const COVER_NAMES = ['maxresdefault', 'hq720', 'sddefault', 'hqdefault'];
 const MAX_FINISHED_JOBS = 400;
 /** Esperas antes de reintentar cuando YouTube pide "confirmar que no eres un bot". */
 const BOT_CHECK_RETRY_MS = [2_000, 6_000];
+/** Vista previa rechazada por ese control: cuánto se espera antes de volver a pedir la misma. */
+const PREVIEW_BLOCKED_MS = 60_000;
 /** Si aun así persiste, la cola entera se detiene cada vez más (el último valor se repite). */
 const BOT_COOLDOWN_MS = [2, 5, 10, 20, 30, 60].map((min) => min * 60_000);
 /** Tiempo máximo que una canción espera a que YouTube levante el bloqueo antes de darla por fallida. */
@@ -104,6 +106,10 @@ export function createYoutube({
   /** Pausas anti-bots seguidas sin una descarga correcta entre medias. */
   let botStreak = 0;
   const previews = new Map();
+  /** Vistas previas resolviéndose (id → promesa): el reproductor pide la misma varias veces a la vez. */
+  const previewsPending = new Map();
+  /** Vistas previas que YouTube acaba de rechazar por el control anti-bots (id → hasta cuándo no se vuelve a pedir). */
+  const previewsBlocked = new Map();
   // Videos ya descargados → archivo en la biblioteca. El MD5 no sirve para reconocer duplicados: al
   // reempaquetar el Opus, yt-dlp le pone números de serie aleatorios y cada descarga difiere.
   const history = new Map();
@@ -315,8 +321,29 @@ export function createYoutube({
   async function previewSource(id, refresh) {
     const cached = previews.get(id);
     if (cached && !refresh && cached.expires > Date.now()) return cached;
+    if (previewsBlocked.get(id) > Date.now()) throw previewBlocked();
+    let pending = previewsPending.get(id);
+    if (!pending) {
+      pending = resolvePreview(id, refresh)
+        .catch((err) => {
+          if (!err.botCheck) throw err;
+          for (const [key, until] of previewsBlocked) if (until <= Date.now()) previewsBlocked.delete(key);
+          previewsBlocked.set(id, Date.now() + PREVIEW_BLOCKED_MS);
+          throw previewBlocked();
+        })
+        .finally(() => previewsPending.delete(id));
+      previewsPending.set(id, pending);
+    }
+    return pending;
+  }
+
+  /** 429 y no 502: la app no insiste con un 4xx (con un 5xx, el reproductor repetía la petición sin fin). */
+  const previewBlocked = () => Object.assign(httpError(429, 'YouTube está limitando la conexión del servidor. Prueba más tarde.'), { botCheck: true });
+
+  async function resolvePreview(id, refresh) {
     // m4a primero: el reproductor empieza a sonar antes que con el contenedor WebM.
-    // Primero por InnerTube (~1 s); yt-dlp (~30 s) solo si falla o si la URL ya dio 403.
+    // Primero por InnerTube (~1 s); yt-dlp (~30 s) solo si falla o si la URL ya dio 403,
+    // y una sola vez: quien escucha no espera reintentos, e insistir alarga el control anti-bots.
     if (fast && !refresh) {
       try {
         const stream = await fast.audioStream(id);
@@ -325,7 +352,7 @@ export function createYoutube({
         console.warn(`youtube ${id}: vista previa por InnerTube falló (${err.message}); se usa yt-dlp`);
       }
     }
-    const { stdout } = await runRetry(
+    const { stdout } = await run(
       ['--no-playlist', '--format', 'bestaudio[ext=m4a]/bestaudio', '--print', '%(.{url,http_headers})j', `https://www.youtube.com/watch?v=${id}`],
       SEARCH_TIMEOUT_MS,
     );

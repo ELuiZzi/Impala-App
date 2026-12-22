@@ -180,6 +180,9 @@ export function waitForLocalJob(id: string): Promise<string> {
   return new Promise((resolve, reject) => waiters.set(id, [...(waiters.get(id) ?? []), { resolve, reject }]));
 }
 
+/** La canción de una descarga terminada. */
+export const localJobSongId = (jobId: string) => songIds.get(jobId) ?? null;
+
 /** Avisa de cada cambio en la cola (progreso incluido); devuelve la función para dejar de escuchar. */
 export function subscribeLocalJobs(listener: () => void): () => void {
   listeners.add(listener);

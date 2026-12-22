@@ -6,7 +6,8 @@ import { Artwork } from '@/components/Artwork';
 import { openPlayerActions } from '@/components/sheets/songActions';
 import { artistName, formatDuration, useThemeColor } from '@/components/theme';
 import { toggleFavorite, useIsFavorite } from '@/library/favorites';
-import { currentSong, cycleRepeat, isExternalId, next, previous, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
+import { favoriteYoutubeSong, youtubeVideoId } from '@/player/youtubeSong';
+import { currentSong, cycleRepeat, isEpisodeId, next, previous, seekTo, togglePlay, toggleShuffle, usePlayer } from '@/player/store';
 import { useMaybeSource } from '@/sources';
 import { PLAYER_BAR_HEIGHT, useDesktop } from './layout';
 import { setVolume, toggleMute, useVolume } from './volume';
@@ -31,6 +32,7 @@ export function PlayerBar() {
   if (!desktop || !song || !source) return null;
   // En el modo sencillo, su propio reproductor.
   const playerPath = simpleMode().enabled ? '/sencillo/reproduciendo' : '/reproduciendo';
+  const videoId = youtubeVideoId(song.id);
   const onPlayer = pathname === playerPath;
 
   return (
@@ -44,9 +46,9 @@ export function PlayerBar() {
           <Marquee className="text-foreground text-sm font-semibold">{song.title}</Marquee>
           <Marquee className={`text-xs ${error ? 'text-accent' : 'text-muted'}`}>{error ?? artistName(song.artist)}</Marquee>
         </View>
-        {/* Episodios y canciones de YouTube fuera de la biblioteca: sin favorita. */}
-        {!isExternalId(song.id) && (
-          <IconButton icon={favorite ? 'star' : 'star-outline'} color={favorite ? accent : muted} size={18} label="Favorita" onPress={() => toggleFavorite(source, song).catch(() => {})} />
+        {/* Los episodios, sin favorita. */}
+        {!isEpisodeId(song.id) && (
+          <IconButton icon={favorite ? 'star' : 'star-outline'} color={favorite ? accent : muted} size={18} label="Favorita" onPress={() => (videoId ? favoriteYoutubeSong(source, song, videoId, favorite) : toggleFavorite(source, song).catch(() => {}))} />
         )}
       </View>
 
@@ -60,7 +62,7 @@ export function PlayerBar() {
       <View className="flex-row items-center justify-end gap-1" style={{ width: '28%', minWidth: 220 }}>
         <IconButton icon="chatbox-ellipses-outline" color={onPlayer ? accent : muted} label="Letra" onPress={() => (onPlayer ? router.back() : router.push(playerPath))} />
         <IconButton icon="list" color={pathname === '/cola' ? accent : muted} label="A continuación" onPress={() => (pathname === '/cola' ? router.back() : router.push('/cola'))} />
-        {!isExternalId(song.id) && (
+        {!isEpisodeId(song.id) && (
           <IconButton icon="ellipsis-horizontal" color={muted} label="Más opciones" onPress={() => openPlayerActions(source, song)} />
         )}
         <Volume color={foreground} muted={muted} accent={accent} />
@@ -70,7 +72,7 @@ export function PlayerBar() {
 }
 
 function Controls() {
-  const wantsToPlay = usePlayer((s) => s.playWhenReady);
+  const wantsToPlay = usePlayer((s) => s.playWhenReady && s.playbackState !== 'ended');
   const buffering = usePlayer((s) => s.playbackState === 'buffering');
   const shuffle = usePlayer((s) => s.shuffle);
   const repeatMode = usePlayer((s) => s.repeatMode);

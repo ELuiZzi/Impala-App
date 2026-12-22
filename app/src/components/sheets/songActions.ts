@@ -18,6 +18,10 @@ import { getGymRamp, getGymSettings, startGymRamp, stopGymRamp } from '@/player/
 import { addToQueue, playNext, removeSongFromQueue } from '@/player/store';
 import { playYoutubeMix } from '@/player/youtubeQueue';
 import { youtubeResultOf, youtubeVideoId } from '@/player/youtubeSong';
+import { addResultToLibrary, favoriteResult, removeFavoriteResult, savableSong } from '@/online/save';
+import { cancelSaved, downloadSaved, isDownloadingSaved } from '@/online/downloads';
+import { isInLibrary, setInLibrary } from '@/online/source';
+import { rememberOnline } from '@/online/store';
 import { albumName, artistName } from '../theme';
 import { showToast } from '../Toast';
 import { closeSheet, showSheet, type SheetOption } from './store';
@@ -33,6 +37,17 @@ type Context = {
 /** Navidrome detecta el borrado en ~2 s; después se refresca la biblioteca. */
 const LIBRARY_REFRESH_DELAY_MS = 4000;
 
+/** undefined si las favoritas aún no se han cargado. */
+const isFavoriteId = (source: MusicSource, id: string) => queryClient.getQueryData<Song[]>(starredKey(source))?.some((s) => s.id === id);
+
+/** Añadir a la biblioteca (o quitar de ella) una canción de YouTube, sin descargarla. */
+function libraryOption(source: MusicSource, result: YoutubeResult): SheetOption {
+  const id = `yt:${result.id}`;
+  return isInLibrary(source, id)
+    ? { label: 'Quitar de la biblioteca', icon: 'remove-circle-outline', onPress: () => (closeSheet(), setInLibrary(source, id, false), void invalidateLibrary(source)) }
+    : { label: 'Añadir a la biblioteca', icon: 'library-outline', onPress: () => (closeSheet(), void addResultToLibrary(source, result).catch(showError)) };
+}
+
 /** Menú "…" de una canción, como el de Apple Music. */
 export function openSongActions(source: MusicSource, song: Song, ctx: Context = {}) {
   const go = (action: () => void) => () => {
@@ -40,18 +55,30 @@ export function openSongActions(source: MusicSource, song: Song, ctx: Context = 
     action();
   };
 
-  const favorite = queryClient.getQueryData<Song[]>(starredKey(source))?.some((s) => s.id === song.id) ?? !!song.starred;
+  const favorite = isFavoriteId(source, song.id) ?? !!song.starred;
   const { capabilities } = source;
+  // Guardada sin descargar: no hay archivo que recortar, descargar del servidor ni borrar.
+  const videoId = youtubeVideoId(song.id);
+  if (videoId) rememberOnline(song);
+  const queue = (add: (songs: Song[]) => Promise<void>) =>
+    go(() => add([song]).catch(showError));
 
   const options: SheetOption[] = [
     favorite
       ? { label: 'Quitar de favoritas', icon: 'star', onPress: go(() => setFavorite(source, song, false).catch(showError)) }
       : { label: 'Marcar como favorita', icon: 'star-outline', onPress: go(() => setFavorite(source, song, true).catch(showError)) },
-    { label: 'Reproducir a continuación', icon: 'return-down-forward', onPress: go(() => playNext([song])) },
-    { label: 'Añadir a la cola', icon: 'list', onPress: go(() => addToQueue([song])) },
+    { label: 'Reproducir a continuación', icon: 'return-down-forward', onPress: queue(playNext) },
+    { label: 'Añadir a la cola', icon: 'list', onPress: queue(addToQueue) },
     { label: 'Añadir a una playlist…', icon: 'add-circle-outline', onPress: () => showSheet({ kind: 'playlistPicker', songs: [song] }) },
   ];
-  if (capabilities.offlineDownloads) {
+  if (videoId) {
+    options.push(
+      isDownloadingSaved(song.id)
+        ? { label: 'Cancelar descarga', icon: 'close-circle-outline', onPress: go(() => void cancelSaved(source, [song.id])) }
+        : { label: 'Descargar', icon: 'arrow-down-circle-outline', onPress: go(() => void downloadSaved(source, [song])) },
+      libraryOption(source, youtubeResultOf(song, videoId)),
+    );
+  } else if (capabilities.offlineDownloads) {
     options.push(
       isDownloaded(song.id)
         ? { label: `Eliminar del ${DEVICE}`, icon: 'phone-portrait-outline', onPress: go(() => removeDownload(song.id)) }
@@ -94,11 +121,11 @@ export function openSongActions(source: MusicSource, song: Song, ctx: Context = 
   }
 
   // PC, música del equipo: abre su carpeta en el Explorador con el archivo seleccionado.
-  if (source.kind === 'local' && Platform.OS === 'web') {
+  if (!videoId && source.kind === 'local' && Platform.OS === 'web') {
     options.push({ label: 'Mostrar en el Explorador', icon: 'folder-open-outline', onPress: go(() => void invoke('library_reveal', { id: song.id }).catch(showError)) });
   }
-  if (capabilities.trim) options.push({ label: 'Recortar…', icon: 'cut-outline', onPress: go(() => openTrimmer(song)) });
-  if (capabilities.deleteSongs) {
+  if (capabilities.trim && !videoId) options.push({ label: 'Recortar…', icon: 'cut-outline', onPress: go(() => openTrimmer(song)) });
+  if (capabilities.deleteSongs && !videoId) {
     options.push({
       label: 'Eliminar de la biblioteca',
       icon: 'trash-outline',
@@ -117,9 +144,9 @@ export function openSongActions(source: MusicSource, song: Song, ctx: Context = 
 }
 
 /**
- * Menú "…" de un resultado de YouTube: las mismas acciones que una canción de la biblioteca. Como aún
- * no está en ella, cada acción primero la descarga en el servidor y se completa cuando Navidrome la
- * indexa (puede tardar si YouTube pide una pausa); mientras tanto un aviso lo explica.
+ * Menú "…" de un resultado de YouTube: las mismas acciones que una canción de la biblioteca. Favorita, playlist y
+ * biblioteca la guardan sin descargarla, y en la cola suena sin descargarse; solo «Descargar» la baja (puede tardar si
+ * YouTube pide una pausa) y mientras tanto un aviso lo explica.
  */
 export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
   const later = (what: string, done: string, action: (song: Song) => void | Promise<void>) => () => {
@@ -134,6 +161,14 @@ export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
       .catch(showError);
   };
 
+  const queue = (add: (songs: Song[]) => Promise<void>, done: string) => () => {
+    closeSheet();
+    savableSong(source, result)
+      .then((song) => add([song]))
+      .then(() => showToast(done))
+      .catch(showError);
+  };
+
   showSheet({
     kind: 'actions',
     title: result.title,
@@ -143,14 +178,17 @@ export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
     options: [
       // Sin descargarla: suena en el reproductor grande como pista de YouTube.
       { label: 'Reproducir', icon: 'play-circle-outline', onPress: () => (closeSheet(), void playYoutubeMix(source, result)) },
-      { label: 'Marcar como favorita', icon: 'star-outline', onPress: later('se marcará como favorita', `«${result.title}» está en tus favoritas`, (song) => setFavorite(source, song, true)) },
-      { label: 'Reproducir a continuación', icon: 'return-down-forward', onPress: later('sonará a continuación', `«${result.title}» sonará a continuación`, (song) => playNext([song])) },
-      { label: 'Añadir a la cola', icon: 'list', onPress: later('se añadirá a la cola', `«${result.title}» añadida a la cola`, (song) => addToQueue([song])) },
+      isFavoriteId(source, `yt:${result.id}`)
+        ? { label: 'Quitar de favoritas', icon: 'star', onPress: () => (closeSheet(), void removeFavoriteResult(source, result).catch(showError)) }
+        : { label: 'Marcar como favorita', icon: 'star-outline', onPress: () => (closeSheet(), void favoriteResult(source, result).catch(showError)) },
+      libraryOption(source, result),
+      { label: 'Reproducir a continuación', icon: 'return-down-forward', onPress: queue(playNext, `«${result.title}» sonará a continuación`) },
+      { label: 'Añadir a la cola', icon: 'list', onPress: queue(addToQueue, `«${result.title}» añadida a la cola`) },
       {
         label: 'Añadir a una playlist…',
         icon: 'add-circle-outline',
         onPress: () =>
-          showSheet({ kind: 'playlistPicker', songs: [], pending: { title: result.title, resolve: async () => [await ensureInLibrary(source, result)] } }),
+          showSheet({ kind: 'playlistPicker', songs: [], pending: { id: `yt:${result.id}`, title: result.title, resolve: async () => [await savableSong(source, result)] } }),
       },
       // En modo local la descarga ya deja la canción en el teléfono.
       ...(source.capabilities.offlineDownloads
@@ -173,7 +211,7 @@ export function openYoutubeActions(source: MusicSource, result: YoutubeResult) {
 /** Menú "…" del reproductor: añadir lo que suena a playlists y el temporizador de reposo. */
 export function openPlayerActions(source: MusicSource, song: Song) {
   // Una canción de YouTube que aún no está en la biblioteca: lo mismo, salvo recortar (necesita el archivo) e ir al
-  // álbum; añadirla a una playlist la descarga primero, e «Ir al artista» abre su página de YouTube.
+  // álbum; añadirla a una playlist la guarda sin descargarla, e «Ir al artista» abre su página de YouTube.
   const videoId = youtubeVideoId(song.id);
   const result = videoId ? youtubeResultOf(song, videoId) : null;
   const timer = getSleepTimer();
@@ -189,9 +227,10 @@ export function openPlayerActions(source: MusicSource, song: Song) {
         ? {
             label: 'Añadir a una playlist…',
             icon: 'add-circle-outline',
-            onPress: () => showSheet({ kind: 'playlistPicker', songs: [], pending: { title: result.title, resolve: async () => [await ensureInLibrary(source, result)] } }),
+            onPress: () => showSheet({ kind: 'playlistPicker', songs: [], pending: { id: `yt:${result.id}`, title: result.title, resolve: async () => [await savableSong(source, result)] } }),
           }
         : { label: 'Añadir a una playlist…', icon: 'add-circle-outline', onPress: () => showSheet({ kind: 'playlistPicker', songs: [song] }) },
+      ...(result ? [libraryOption(source, result)] : []),
       ...(result?.artist
         ? [
             {

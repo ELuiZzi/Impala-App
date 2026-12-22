@@ -11,7 +11,7 @@ export const MINI_PLAYER_HEIGHT = 64;
 /** Tarjeta flotante sobre la barra de pestañas; al tocarla abre la pantalla "Reproduciendo". */
 export function MiniPlayer({ bottom }: { bottom: number }) {
   const song = usePlayer(currentSong);
-  const wantsToPlay = usePlayer((s) => s.playWhenReady);
+  const wantsToPlay = usePlayer((s) => s.playWhenReady && s.playbackState !== 'ended');
   const buffering = usePlayer((s) => s.playbackState === 'buffering');
   const error = usePlayer((s) => s.error);
   const progress = usePlayer((s) => (s.durationMs ? Math.min(s.positionMs / s.durationMs, 1) : 0));

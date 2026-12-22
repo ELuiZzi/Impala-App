@@ -127,6 +127,8 @@ function listen() {
       void play(c.source, c.step === 'direct' ? 'retry' : 'server', c.token, c.startMs);
       return;
     }
+    // Ya falló o se cerró: un estado rezagado del reproductor («cargando») no debe tapar el error.
+    if (!current) return;
     const positionMs = e.positionMs ?? 0;
     const durationMs = e.durationMs ?? null;
     set({ status: e.state, progress: durationMs ? positionMs / durationMs : 0, positionMs, durationMs });

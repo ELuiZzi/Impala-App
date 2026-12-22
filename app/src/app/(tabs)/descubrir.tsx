@@ -131,10 +131,10 @@ export default function DiscoverScreen() {
                     <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
                       <ActivityIndicator size="large" color="white" />
                     </View>
-                  ) : preview === 'paused' || preview === null ? (
+                  ) : preview === 'paused' || preview === 'error' || preview === null ? (
                     <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
                       <View className="w-20 h-20 rounded-full bg-black/40 items-center justify-center">
-                        <Ionicons name="play" size={44} color="white" style={{ marginLeft: 4 }} />
+                        <Ionicons name={preview === 'error' ? 'refresh' : 'play'} size={44} color="white" style={{ marginLeft: preview === 'error' ? 0 : 4 }} />
                       </View>
                     </View>
                   ) : null}

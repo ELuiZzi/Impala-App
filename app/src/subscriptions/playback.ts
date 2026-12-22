@@ -130,6 +130,19 @@ export function playEpisode(sub: Subscription, episode: Episode, { fromStart = f
   return start(sub, episode, fromStart ? 0 : resumePosition(sub, episode), 0);
 }
 
+/**
+ * Vuelve a poner un episodio por su pista (`ep:…`), desde donde se quedó: para reanudar la cola guardada al reabrir
+ * la app (su enlace de YouTube pudo caducar). false si la suscripción o el episodio ya no están.
+ */
+export async function resumeEpisodeTrack(id: string): Promise<boolean> {
+  const ref = parseTrackId(id);
+  const sub = ref && subscription(ref.subId);
+  const episode = sub?.episodes.find((e) => e.id === ref!.episodeId);
+  if (!sub || !episode) return false;
+  await playEpisode(sub, episode);
+  return true;
+}
+
 /** Cambia la velocidad del episodio que suena (las siguientes ya la toman de episodeSpeed). */
 export function applyEpisodeSpeed(speed: number) {
   const id = currentSong(playerState())?.id;

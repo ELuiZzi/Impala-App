@@ -1,6 +1,6 @@
 [package]
 name = "impala-desktop"
-version = "1.7.4"
+version = "1.7.5"
 description = "Impala para PC"
 edition = "2021"
 

@@ -232,7 +232,7 @@ type Membership = 'all' | 'some' | 'none';
  * canciones a las recién marcadas y las quita de las desmarcadas. En "Canciones Favoritas" eso
  * equivale a poner o quitar la estrella.
  */
-function PlaylistPicker({ songs, pending }: { songs: Song[]; pending?: { title: string; resolve: () => Promise<Song[]> } }) {
+function PlaylistPicker({ songs, pending }: { songs: Song[]; pending?: { id: string; title: string; resolve: () => Promise<Song[]> } }) {
   const source = useMaybeSource();
   const accent = useThemeColor('accent');
   const muted = useThemeColor('muted');
@@ -250,10 +250,9 @@ function PlaylistPicker({ songs, pending }: { songs: Song[]; pending?: { title: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!source) return null;
-  const ids = songs.map((s) => s.id);
+  const ids = pending ? [pending.id] : songs.map((s) => s.id);
 
   const membership = (i: number): Membership | null => {
-    if (pending) return 'none'; // aún no está en la biblioteca: no puede estar en ninguna
     const entries = contents[i]?.data?.entry;
     if (!contents[i]?.data) return null;
     const present = new Set((entries ?? []).map((e) => e.id));
@@ -293,15 +292,13 @@ function PlaylistPicker({ songs, pending }: { songs: Song[]; pending?: { title: 
 
   async function apply() {
     if (pending) {
-      // Se cierra ya; las playlists se actualizan cuando la canción termine de descargarse.
-      const count = Object.values(changes).filter(Boolean).length;
+      // Se guarda sin descargarla.
       closeSheet();
-      showToast(`«${pending.title}» se añadirá a ${count === 1 ? '1 playlist' : `${count} playlists`} al terminar de descargarse`, 'cloud-download-outline');
       pending
         .resolve()
-        .then((resolved) => save(resolved, () => []))
-        .then(() => showToast(`«${pending.title}» añadida a tus playlists`))
-        .catch((e) => Alert.alert('No se pudo añadir a las playlists', e instanceof Error ? e.message : undefined));
+        .then((resolved) => save(resolved, (i) => contents[i]?.data?.entry ?? []))
+        .then(() => showToast('Playlists actualizadas'))
+        .catch((e) => Alert.alert('No se pudieron cambiar las playlists', e instanceof Error ? e.message : undefined));
       return;
     }
     setBusy(true);
@@ -325,7 +322,6 @@ function PlaylistPicker({ songs, pending }: { songs: Song[]; pending?: { title: 
       onSubmit: async (name) => {
         if (pending) {
           closeSheet();
-          showToast(`«${pending.title}» irá a «${name}» al terminar de descargarse`, 'cloud-download-outline');
           pending
             .resolve()
             .then(async (resolved) => {
